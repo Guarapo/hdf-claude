@@ -83,10 +83,10 @@ for b in $BRANCHES; do
     ($c != "" and (($c|fromjson).required_pull_request_reviews.require_code_owner_reviews // false))
     or any($r[]; .type == "pull_request" and (.parameters.require_code_owner_review // false))')
   no_force=$(jq -n --argjson r "$rules" --arg c "$classic" '
-    ($c != "" and ((($c|fromjson).allow_force_pushes.enabled // true) | not))
+    ($c != "" and (($c|fromjson).allow_force_pushes.enabled == false))
     or any($r[]; .type == "non_fast_forward")')
   no_delete=$(jq -n --argjson r "$rules" --arg c "$classic" '
-    ($c != "" and ((($c|fromjson).allow_deletions.enabled // true) | not))
+    ($c != "" and (($c|fromjson).allow_deletions.enabled == false))
     or any($r[]; .type == "deletion")')
   check=$(jq -n --argjson r "$rules" --arg c "$classic" --arg s "$STATUS_CHECK" '
     ($c != "" and ((($c|fromjson).required_status_checks.contexts // []) | index($s) != null))
@@ -115,8 +115,9 @@ else
 fi
 
 echo "== Repo-level secrets (production secrets belong in the production environment)"
-secrets=$(api "repos/$REPO/actions/secrets" '.secrets[].name') || { fail "cannot list them"; secrets=""; }
-if [ -n "$secrets" ]; then
+if ! secrets=$(api "repos/$REPO/actions/secrets" '.secrets[].name'); then
+  fail "cannot list them"
+elif [ -n "$secrets" ]; then
   while IFS= read -r s; do echo "  name: $s"; done <<< "$secrets"
   warn "repo-level secrets exist: the agent space can see them; confirm none is a production secret (core rule 7)"
 else

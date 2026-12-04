@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Test double for `gh api`: serves $GH_STUB_DIR/<path with / as _>.json.
+# A missing file behaves like an HTTP error (exit 1).
+set -uo pipefail
+[ "${1:-}" = "api" ] || { echo "gh stub: only 'api' is supported" >&2; exit 2; }
+shift
+headers=0
+if [ "${1:-}" = "-i" ]; then headers=1; shift; fi
+path="$1"; shift
+expr=""
+if [ "${1:-}" = "--jq" ]; then expr="$2"; fi
+file="$GH_STUB_DIR/$(tr '/' '_' <<<"$path").json"
+if [ ! -f "$file" ]; then echo '{"message":"Not Found","status":"404"}'; exit 1; fi
+if [ "$headers" = 1 ]; then printf 'HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo\r\n\r\n'; fi
+if [ -n "$expr" ]; then jq -r "$expr" "$file"; else cat "$file"; fi

@@ -18,7 +18,7 @@ jobs:
           echo "c7a1278e6bbc4924f41b56db838086c39d13ee25dcb22089e7fbf16ac901f0d4  /usr/local/bin/yq" | sha256sum -c -
           sudo chmod +x /usr/local/bin/yq
       - name: Lint scripts
-        run: shellcheck scripts/*.sh tests/run.sh
+        run: shellcheck scripts/*.sh tests/run.sh tests/gh-stub/gh
       - name: Validate JSON
         run: for f in .claude-plugin/*.json hooks/hooks.json telemetry/schema.json templates/.claude/settings.json; do jq empty "$f"; done
       - name: Run tests

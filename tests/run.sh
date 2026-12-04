@@ -76,5 +76,24 @@ profile unset     1 "meta.name is REQUIRED"
 profile glob-ok   0
 profile glob-bad  1 "isolation.network_allowlist"
 
+# github CASE EXPECTED_EXIT [GREP...]: check-github.sh against a stubbed `gh`.
+github() {
+  local case="$1" expected="$2" out code pattern; shift 2
+  out=$(PATH="$ROOT/tests/gh-stub:$PATH" GH_STUB_DIR="$FIX/$case" HDF_AGENT_TOKEN=1 HDF_BRANCHES=main \
+        HDF_STATUS_CHECK=criteria CLAUDE_PROJECT_DIR="$FIX/$case" "$ROOT/scripts/check-github.sh" o/r 2>&1); code=$?
+  if [ "$code" != "$expected" ]; then
+    echo "FAIL  github $case: exit $code (expected $expected)"; indent <<<"$out"; failures=$((failures + 1)); return
+  fi
+  for pattern in "$@"; do
+    if ! grep -q -- "$pattern" <<<"$out"; then
+      echo "FAIL  github $case: output lacks '$pattern'"; indent <<<"$out"; failures=$((failures + 1)); return
+    fi
+  done
+  echo "ok    github $case -> exit $code"
+}
+
+github github-protected 0 "OK    blocks force push" "OK    blocks branch deletion" "OK    the agent token is not admin" "production requires reviewers"
+github github-open      1 "main has no classic protection and no rulesets" "no CODEOWNERS file" "missing environment qa"
+
 echo "== $failures failures"
 [ "$failures" -eq 0 ]
