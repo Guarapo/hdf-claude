@@ -1,0 +1,4 @@
+meta: { level: project, name: demo }
+drive: { calibration_min_cycles: 2 }
+exceptions:
+  - { path: drive.calibration_min_cycles, reason: "small pilot", approved_by: "profile authority", approved_on: "2026-12-04" }

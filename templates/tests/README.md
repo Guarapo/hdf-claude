@@ -1,0 +1,11 @@
+# tests/
+
+Protected by CODEOWNERS (HDF core rule 2). The agent proposes changes here only on a branch, for human review.
+
+`tests/run.sh` is the single entry point that CI (`.github/workflows/hdf-verify.yml`) runs.
+
+- It must exist and be executable (`chmod +x tests/run.sh`).
+- Exit code 0 means every protected test passed. Any other exit code fails the PR.
+- It runs the checks for the criteria in `criteria/`.
+
+Until the project adds `tests/run.sh`, the `criteria` check fails on every PR. This is on purpose: no tests means no evidence, and HDF does not declare success without evidence.

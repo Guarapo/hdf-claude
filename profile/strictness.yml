@@ -1,0 +1,37 @@
+# How a lower profile (project) may differ from the level above it (organization).
+# HDF: a profile can only be stricter (guia-hdf, Adoption profile; changelog v0.8.2 §2).
+#
+# Rules:
+#   min       project value >= org value (higher is stricter)
+#   max       project value <= org value (lower is stricter)
+#   min_each  map of numbers: each project entry >= the org entry with the same key
+#   order     project value is at or after the org value in `order` (later is stricter)
+#   subset    project list contains only items of the org list
+#   fixed     project value must equal the org value, unless an exception is recorded
+#
+# An exception is valid only for a non-Core rule, approved by the profile authority
+# and recorded in the project profile under `exceptions`.
+rules:
+  - { path: verification.risk_default, rule: min }
+  - { path: verification.retries_max, rule: max }
+  - { path: verification.domain_minimums, rule: min_each }
+  - { path: limits.wip_limit_hp, rule: max }
+  - { path: data.classification_default, rule: order, order: [public, internal, confidential, sensitive] }
+  - { path: data.authorized_destinations, rule: subset }
+  - { path: isolation.network_allowlist, rule: subset }
+  - { path: evaluator.extra_allowed_commands, rule: subset }
+  - { path: drive.second_rating_distance, rule: max }
+  - { path: drive.calibration_min_cycles, rule: min }
+  - { path: drive.calibration_min_tasks, rule: min }
+  - { path: drive.weights, rule: fixed }
+  - { path: finops.debit_event, rule: fixed }
+  - { path: telemetry.sink, rule: fixed }
+  - { path: verdict.silence_treatment, rule: fixed }
+  - { path: github.branches.prod, rule: fixed }
+  - { path: workflow.states, rule: fixed }
+  - { path: memory.review, rule: fixed }
+
+# Floors set by HDF Core. No profile can go below them, with or without exceptions.
+core_floors:
+  - { path: drive.calibration_min_cycles, min: 4 }
+  - { path: drive.calibration_min_tasks, min: 30 }

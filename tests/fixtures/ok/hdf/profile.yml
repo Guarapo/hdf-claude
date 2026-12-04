@@ -1,0 +1,4 @@
+meta: { level: project, name: demo }
+verification: { risk_default: 3, retries_max: 2, domain_minimums: { seo: 4 } }
+data: { classification_default: confidential, authorized_destinations: [a.example] }
+exceptions: []

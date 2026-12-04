@@ -1,0 +1,4 @@
+meta: { level: project, name: demo }
+verification: { risk_default: 1, retries_max: 5, domain_minimums: { seo: 2 } }
+data: { classification_default: public, authorized_destinations: [a.example, evil.example] }
+finops: { debit_event: delivery }

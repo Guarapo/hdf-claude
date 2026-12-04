@@ -1,0 +1,4 @@
+meta: { level: project, name: demo }
+finops: { debit_event: delivery }
+exceptions:
+  - { path: finops.debit_event, value: delivery, reason: "client pays on delivery", approved_by: "profile authority", approved_on: "2026-12-04" }

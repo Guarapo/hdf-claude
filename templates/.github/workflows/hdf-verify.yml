@@ -1,0 +1,21 @@
+name: hdf-verify
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  # Branch protection requires this job by its name. Keep it equal to
+  # github.required_check in the profile.
+  criteria:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run protected tests
+        run: |
+          if [ ! -x tests/run.sh ]; then
+            echo "::error::tests/run.sh is missing or not executable. See tests/README.md."
+            exit 1
+          fi
+          tests/run.sh

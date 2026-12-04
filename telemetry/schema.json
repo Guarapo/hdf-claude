@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Guarapo/hdf-claude/telemetry/schema.json",
+  "title": "HDF task event",
+  "description": "One execution event per task. Metadata only: no titles, content, prompts, transcripts, secrets or personal data. Enough to rebuild each execution, including failed attempts and cancelled tasks.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["task_id", "project_id", "event_type", "timestamp", "source", "agent_function", "attempt_id", "rework"],
+  "properties": {
+    "task_id": { "type": "string" },
+    "previous_task_id": { "description": "Set when a client verdict rejection created this task (core rule 14).", "type": ["string", "null"] },
+    "project_id": { "type": "string" },
+    "cycle": { "type": "integer", "minimum": 1 },
+    "event_type": {
+      "enum": ["start", "state_change", "attempt", "rejection", "block", "unblock", "internal_acceptance", "verdict", "cancellation", "end"]
+    },
+    "from_state": { "type": ["string", "null"] },
+    "to_state": { "type": ["string", "null"] },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "source": { "enum": ["ci", "tracker", "agent", "manual"] },
+    "agent_function": { "enum": ["planner", "generator", "evaluator", "specialist"] },
+    "model_version": { "type": "string" },
+    "harness_version": { "type": "string" },
+    "attempt_id": { "type": "string" },
+    "risk_level": { "type": ["integer", "null"], "minimum": 1, "maximum": 5 },
+    "hp_estimated": { "type": ["number", "null"] },
+    "hp_reserved": { "type": ["number", "null"] },
+    "hp_debited": { "type": ["number", "null"] },
+    "human_minutes": { "type": ["number", "null"] },
+    "agent_hours": { "type": ["number", "null"] },
+    "ai_cost": { "type": ["number", "null"] },
+    "rework": { "type": "boolean" },
+    "blocker_owner_role": {
+      "description": "A role, never a person's name.",
+      "enum": ["client", "specialist", "agent", "vendor", "infrastructure", null]
+    },
+    "blocker_reason": {
+      "description": "Closed code. Details stay in the tracker, not in telemetry.",
+      "enum": ["waiting_client", "waiting_specialist", "ambiguous_criterion", "credentials", "environment", "external_dependency", "budget", "other", null]
+    },
+    "blocker_next_action": {
+      "description": "Closed code for the next action (core rule 15).",
+      "enum": ["ask_client", "ask_specialist", "grant_access", "fix_environment", "replan", "wait", null]
+    },
+    "evidence_ref": {
+      "description": "Reference to the evidence (CI run URL, PR id), not its content.",
+      "type": ["string", "null"]
+    }
+  }
+}
