@@ -1,0 +1,3 @@
+# Changes to the HDF core implementation need the framework maintainer's review.
+# Replace @OWNER with the maintainers' team before enabling CODEOWNERS review.
+*                   @OWNER

@@ -1,0 +1,38 @@
+# Project profile for HDF v0.8.2.
+# It inherits hdf/org-profile.yml. Set here only what this project needs, and only
+# stricter than the organization (see the hdf plugin's profile/strictness.yml).
+# REQUIRED = value to define. hdf-check refuses to pass while one is left.
+meta:
+  level: project
+  name: REQUIRED
+
+governance:
+  authority_approver: REQUIRED
+  responsible: REQUIRED
+
+budget:
+  amount: REQUIRED
+  currency: REQUIRED
+  period: REQUIRED              # e.g. monthly
+  overage_policy: REQUIRED      # what happens when the limit is reached
+
+github:
+  repo: REQUIRED                # OWNER/REPO
+
+environments:
+  qa:
+    url: REQUIRED
+    provisioning: REQUIRED
+    cost: REQUIRED
+
+verification:
+  post_publish:
+    owner: REQUIRED
+    window: REQUIRED
+    success_criterion: REQUIRED
+    evidence: REQUIRED
+    rollback_criterion: REQUIRED
+
+# Exceptions to non-Core rules, approved by the profile authority.
+# - { path: finops.debit_event, value: delivery, reason: "...", approved_by: "<role>", approved_on: "YYYY-MM-DD" }
+exceptions: []

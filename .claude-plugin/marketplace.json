@@ -1,0 +1,14 @@
+{
+  "name": "guarapo",
+  "owner": {
+    "name": "Guarapo Labs"
+  },
+  "description": "Guarapo Labs plugins for the HDF framework.",
+  "plugins": [
+    {
+      "name": "hdf",
+      "source": "./",
+      "description": "HDF framework core for Claude Code."
+    }
+  ]
+}

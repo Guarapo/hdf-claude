@@ -1,0 +1,85 @@
+# Example organization profile for HDF v0.8.2.
+# An organization copies this file, fills every REQUIRED value and ships it to its
+# projects as hdf/org-profile.yml (for example through its own plugin).
+# REQUIRED = value to define. hdf-check refuses to pass while one is left.
+meta:
+  level: org
+  name: REQUIRED
+  version: "0.1.0"
+  hdf_version: "0.8.2"
+
+governance:                     # guia-hdf, Adoption profile
+  authority_approver: REQUIRED  # role that approves the profile and its exceptions
+  arbiter: REQUIRED
+  arbiter_deadline: REQUIRED
+  absence_policy: REQUIRED      # who covers when the authority is away
+
+work:
+  unit: REQUIRED                # unit of work
+  flow_start: REQUIRED
+  flow_end: REQUIRED
+  sle: REQUIRED                 # service level expectation
+
+workflow:                       # HDF state -> name in the organization's tracker
+  tracker: REQUIRED
+  states:
+    backlog: Backlog
+    ready: Ready
+    executing: Executing
+    evaluating: Evaluating
+    internal_acceptance: Internal acceptance
+    delivery: Delivery
+    verdict: Verdict
+    closure: Closure
+    blocked: Blocked
+  blocked_counts_in_wip: true
+
+verdict:
+  mechanism: REQUIRED
+  deadline: REQUIRED
+  silence_treatment: REQUIRED   # what happens when the client does not answer
+  urgent_work: REQUIRED
+  warranty: REQUIRED
+
+github:
+  branches: { work: "feature/*", qa: REQUIRED, prod: main }
+  required_check: criteria      # job name in .github/workflows/hdf-verify.yml
+
+verification:
+  risk_default: REQUIRED        # verification level 1-5 (not the DRIVE dimension R)
+  domain_minimums: {}           # domain: minimum level, e.g. { seo: 3, payments: 5 }
+  retries_max: REQUIRED
+
+limits:
+  wip_limit_hp: REQUIRED
+
+drive:                          # guia-planeacion-finops
+  status: provisional           # weights and bands stay provisional until calibrated
+  weights: { D: 0.20, R: 0.15, I: 0.15, V: 0.30, E: 0.20 }
+  second_rating_distance: 0.15
+  calibration_min_cycles: 4
+  calibration_min_tasks: 30
+
+finops:
+  debit_event: REQUIRED         # when HP is debited, e.g. internal acceptance or delivery
+  ledger_carry_over: REQUIRED   # whether unused HP carries over
+  ceiling_inputs: { H: REQUIRED, M: REQUIRED, t: REQUIRED, B: REQUIRED, c_m: REQUIRED, A: REQUIRED, a: REQUIRED, r: REQUIRED }
+
+data:
+  classification_default: REQUIRED   # public, internal, confidential or sensitive
+  authorized_destinations: []        # hosts the agent may reach or publish to
+
+isolation:                      # core rule 11
+  environment: REQUIRED         # e.g. devcontainer per client
+  network_allowlist: []
+  agent_credentials: REQUIRED   # e.g. per agent and per client, separate from the developer's
+
+memory:
+  review: true                  # a person reviews memory changes
+
+evaluator:
+  extra_allowed_commands: []    # read-only command prefixes, still filtered by the guard hook
+
+telemetry:
+  sink: REQUIRED
+  schema: telemetry/schema.json

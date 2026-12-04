@@ -1,0 +1,21 @@
+{
+  "name": "hdf",
+  "version": "0.1.0",
+  "description": "HDF framework (guarapo.org) for Claude Code: core rules, Planner/Generator/Evaluator agents, guard hooks and profile checks.",
+  "author": {
+    "name": "Guarapo Labs"
+  },
+  "homepage": "https://guarapo.org",
+  "repository": "https://github.com/Guarapo/hdf-claude",
+  "keywords": [
+    "hdf",
+    "governance",
+    "agents",
+    "evaluation"
+  ],
+  "network": {
+    "hosts": [
+      "api.github.com"
+    ]
+  }
+}

@@ -1,0 +1,9 @@
+# HDF protected paths. Replace @OWNER with the team or person responsible.
+# Branch protection must require CODEOWNERS review for this file to have effect.
+/criteria/          @OWNER
+/tests/             @OWNER
+/hdf/               @OWNER
+/.github/           @OWNER
+/.claude/           @OWNER
+/.devcontainer/     @OWNER
+/CODEOWNERS         @OWNER
