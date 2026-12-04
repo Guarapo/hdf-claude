@@ -1,0 +1,22 @@
+hdf-claude: Claude Code plugin for the Hybrid Delivery Framework (HDF)
+Copyright 2026 Guarapo Labs
+
+Licensing
+
+- Documentation and written content (README.md, core/RULES.md, agents/*.md,
+  skills/*/SKILL.md, templates/**/*.md and the comments in profile/*.yml):
+  Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0).
+  See LICENSE-DOCS or https://creativecommons.org/licenses/by-sa/4.0/
+- Source code and configuration (scripts/, hooks/, tests/, .github/,
+  .claude-plugin/, telemetry/schema.json, templates other than Markdown):
+  Apache License, Version 2.0. See LICENSE.
+
+Attribution
+
+This work adapts the Hybrid Delivery Framework (HDF) v0.8.2, Guarapo Labs,
+https://guarapo.org, licensed under CC BY-SA 4.0. Changes: the framework rules
+are summarized, tagged with their source and mapped to how this plugin
+enforces them; agent and skill instructions are written for Claude Code.
+
+When you reuse or adapt the documentation, credit "Hybrid Delivery Framework
+(HDF), Guarapo Labs", link to the license, and state your changes.

@@ -17,5 +17,6 @@
     "hosts": [
       "api.github.com"
     ]
-  }
+  },
+  "license": "Apache-2.0 AND CC-BY-SA-4.0"
 }

@@ -44,3 +44,7 @@ The guard applies to subagents by their type, and to an agent running as the mai
 ## Tests
 
 `tests/run.sh` covers the guard hook and the profile check. CI runs it with shellcheck.
+
+## License
+
+Code under Apache 2.0 (`LICENSE`). Documentation under CC BY-SA 4.0 (`LICENSE-DOCS`), as an adaptation of the HDF guides by Guarapo Labs. See `NOTICE` for which files are which and for attribution.
