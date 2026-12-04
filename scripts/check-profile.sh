@@ -32,6 +32,8 @@ out=$(jq -nr --argjson org "$org" --argjson proj "$proj" --argjson rules "$rules
         .path == $path and (.approved_by // "") != "" and (.approved_on // "") != ""
         and (.reason // "") != "");
   def num: (type == "number");
+  def glob_re: "^" + (gsub("\\."; "\\.") | gsub("\\*"; ".*")) + "$";
+  def matches_any($patterns): . as $item | any($patterns[]; . as $p | $item | test($p | glob_re));
 
   # 1. Strictness: one line per violation.
   [ $rules.rules[] as $r
@@ -42,6 +44,7 @@ out=$(jq -nr --argjson org "$org" --argjson proj "$proj" --argjson rules "$rules
        elif $r.rule == "min_each" then all(($o|to_entries[]); ($v[.key] // .value) >= .value)
        elif $r.rule == "order" then (($r.order|index($v)) // -1) >= (($r.order|index($o)) // 99)
        elif $r.rule == "subset" then (($v - $o) | length) == 0
+       elif $r.rule == "subset_glob" then all($v[]; matches_any($o))
        elif $r.rule == "fixed" then $v == $o
        else false end) as $ok
     | select(($ok | not) and (excepted($r.path) | not))

@@ -1,0 +1,2 @@
+meta: { level: org, name: example }
+isolation: { network_allowlist: ["*.qa.example.com", api.example.net] }

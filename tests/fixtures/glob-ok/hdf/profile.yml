@@ -1,0 +1,2 @@
+meta: { level: project, name: demo }
+isolation: { network_allowlist: [site.qa.example.com, cms.site.qa.example.com, api.example.net] }
