@@ -73,6 +73,8 @@ profile looser    1 "finops.debit_event"
 profile exception 0
 profile floor     1 "below the HDF core floor 4"
 profile unset     1 "meta.name is REQUIRED"
+profile glob-ok   0
+profile glob-bad  1 "isolation.network_allowlist"
 
 echo "== $failures failures"
 [ "$failures" -eq 0 ]

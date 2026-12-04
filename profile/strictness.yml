@@ -7,6 +7,8 @@
 #   min_each  map of numbers: each project entry >= the org entry with the same key
 #   order     project value is at or after the org value in `order` (later is stricter)
 #   subset    project list contains only items of the org list
+#   subset_glob  each project item equals or matches an org pattern (`*` = any
+#             characters), e.g. org "*.qa.example.com" allows "site.qa.example.com"
 #   fixed     project value must equal the org value, unless an exception is recorded
 #
 # An exception is valid only for a non-Core rule, approved by the profile authority
@@ -17,8 +19,8 @@ rules:
   - { path: verification.domain_minimums, rule: min_each }
   - { path: limits.wip_limit_hp, rule: max }
   - { path: data.classification_default, rule: order, order: [public, internal, confidential, sensitive] }
-  - { path: data.authorized_destinations, rule: subset }
-  - { path: isolation.network_allowlist, rule: subset }
+  - { path: data.authorized_destinations, rule: subset_glob }
+  - { path: isolation.network_allowlist, rule: subset_glob }
   - { path: evaluator.extra_allowed_commands, rule: subset }
   - { path: drive.second_rating_distance, rule: max }
   - { path: drive.calibration_min_cycles, rule: min }
