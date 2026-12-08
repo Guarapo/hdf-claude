@@ -25,6 +25,7 @@ HDF precedence: Core > organization decisions > non-core text > organization pro
 | `profile/` | `strictness.yml` and an example organization profile |
 | `telemetry/schema.json` | JSON Schema for task events (metadata only) |
 | `templates/` | CODEOWNERS, CI workflow, `criteria/`, `tests/`, `hdf/profile.yml`, `.claude/settings.json` |
+| `docs/design/` | Proposals not yet implemented, such as the `/hdf:plan` skill and the task CLI contract |
 
 ## Install
 
