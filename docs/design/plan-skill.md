@@ -28,7 +28,7 @@ The specialist decides. Claude proposes, computes and runs commands after the sp
 2. Open planning (`hdf task move --fn specialist TICKET planning`).
 3. Check the description against the code and the site. Propose a correction if they do not match.
 4. Propose 1 to 3 observable acceptance criteria. The specialist edits or approves them. They go where the client can read them (the organization decides where).
-5. Propose a DRIVE rating (1 to 5) with a one-line reason for each of D, R, I, V, E. The specialist accepts or changes each one.
+5. Propose a DRIVE rating (1 to 5) with a one-line reason for each dimension: D (Definition), R (Risk), I (Information: knowledge or access needed), V (Verification), E (Execution). The specialist accepts or changes each one.
 6. Compute S with `drive.weights` and HP with `drive.bands`. Show the table.
 7. Apply rule 18: D >= 4 stops for clarification; R = 5 needs human review and controls; 21 HP is split; missing access blocks. Do not copy these values into the skill: read them from `core/RULES.md`.
 8. If S is closer than `drive.second_rating_distance` to a band limit, ask for an independent second rating. Claude's proposal is not independent: the specialist names the second rater (a person, or a new session without this conversation).
