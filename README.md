@@ -1,6 +1,6 @@
 # hdf-claude
 
-Claude Code plugin for the HDF framework ([guarapo.org](https://guarapo.org)), version 0.8.2.
+Claude Code plugin for the HDF framework ([guarapo.org](https://guarapo.org)), version 0.10.4.
 
 It implements the framework. It does not change it: changes to HDF Core or to the shared rubric go to the framework maintainer.
 
@@ -19,9 +19,9 @@ HDF precedence: Core > organization decisions > non-core text > organization pro
 | Path | What |
 | --- | --- |
 | `agents/` | `planner`, `generator`, `evaluator` (invoked as `hdf:planner`, and so on) |
-| `hooks/hooks.json`, `scripts/guard.sh` | PreToolUse guard: no push to the production branch, no force push, merge asks for approval, Evaluator read-only, Generator cannot change protected paths |
+| `hooks/hooks.json`, `scripts/guard.sh` | PreToolUse guard. Every session: no push to the production branch or to `auto_deploy` branches, no force push, no direct merge (`gh pr merge --auto` arms the protected mechanism), no approval. Evaluator read-only. Generator cannot change protected paths. Specialist session read-only for code and infrastructure |
 | `skills/hdf-bootstrap` | Adds the repo-bound files from `templates/` without overwriting |
-| `skills/hdf-check` | `check-profile.sh` (strictness, core floors, values left) and `check-github.sh` (read-only GitHub audit) |
+| `skills/hdf-check` | `check-profile.sh` (strictness, core floors and values, values left) and `check-github.sh` (read-only GitHub audit, including stale approvals and self-review on production) |
 | `profile/` | `strictness.yml` and an example organization profile |
 | `telemetry/schema.json` | JSON Schema for task events (metadata only) |
 | `templates/` | CODEOWNERS, CI workflow, `criteria/`, `tests/`, `hdf/profile.yml`, `.claude/settings.json` |
@@ -41,9 +41,18 @@ The guard hook and the agents' instructions lower the chance of mistakes. They a
 
 The guard applies to subagents by their type, and to an agent running as the main session through `HDF_AGENT_ROLE` (for example set in its devcontainer).
 
+## Roles
+
+| Role | How the guard knows it | What the guard does |
+| --- | --- | --- |
+| `planner`, `generator`, `evaluator` | Subagent type `hdf:<role>`, or `HDF_AGENT_ROLE` | See `agents/` |
+| `specialist` | `HDF_AGENT_ROLE=specialist`, or an agent type ending in `:specialist` | Read-only session for code and infrastructure (HDF v0.10.4 §3, DEC-104): denies edits and shell commands that write, commit, push, create or merge pull requests, run workflows or send write requests through `gh api` |
+
+No session can approve a pull request or merge one directly. The specialist approves personally in the protected control (for example a GitHub review in the browser), outside any agent session, and a protected mechanism (for example a merge queue, or the client's deploy process) executes the action.
+
 ## Tests
 
-`tests/run.sh` covers the guard hook and the profile check. CI runs it with shellcheck.
+`tests/run.sh` covers the guard hook, the profile check and the GitHub audit (against a stubbed `gh`). CI runs it with shellcheck.
 
 ## License
 

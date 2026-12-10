@@ -4,8 +4,9 @@
 # Merges hdf/org-profile.yml (organization) and hdf/profile.yml (project) and checks:
 #   1. the project is only stricter than the organization (profile/strictness.yml),
 #      except where a valid exception is recorded;
-#   2. HDF core floors hold;
+#   2. HDF core floors and core values hold;
 #   3. no REQUIRED value is left in the effective profile.
+# It also warns about keys renamed since HDF v0.8.2.
 # Prints the findings. Exit code: 0 when all checks pass, 1 otherwise.
 # Needs: jq, yq (mikefarah/yq v4).
 set -euo pipefail
@@ -45,6 +46,7 @@ out=$(jq -nr --argjson org "$org" --argjson proj "$proj" --argjson rules "$rules
        elif $r.rule == "order" then (($r.order|index($v)) // -1) >= (($r.order|index($o)) // 99)
        elif $r.rule == "subset" then (($v - $o) | length) == 0
        elif $r.rule == "subset_glob" then all($v[]; matches_any($o))
+       elif $r.rule == "superset" then (($o - $v) | length) == 0
        elif $r.rule == "fixed" then $v == $o
        else false end) as $ok
     | select(($ok | not) and (excepted($r.path) | not))
@@ -58,6 +60,11 @@ out=$(jq -nr --argjson org "$org" --argjson proj "$proj" --argjson rules "$rules
       | select($v != null and ($v|num) and $v < $f.min)
       | "FAIL  \($f.path) = \($v) is below the HDF core floor \($f.min)"
     ] as $floors
+  | [ ($rules.core_values // [])[] as $c
+      | at($eff; $c.path) as $v
+      | select($v != null and $v != "REQUIRED" and $v != $c.value)
+      | "FAIL  \($c.path) = \($v|tojson) differs from the HDF core value \($c.value|tojson)"
+    ] as $core_values
 
   # 3. Values still to define.
   | [ $eff | paths(. == "REQUIRED") | map(tostring) | join(".")
@@ -69,9 +76,15 @@ out=$(jq -nr --argjson org "$org" --argjson proj "$proj" --argjson rules "$rules
       | "WARN  exception for \(.path // "?") is incomplete (needs reason, approved_by, approved_on) and is ignored"
     ] as $bad_exc
 
-  | ($strict + $floors + $unset + $bad_exc) as $all
+  # Keys renamed since HDF v0.8.2: their old values are not checked.
+  | [ ($rules.renamed // [])[] as $n
+      | select(at($org; $n.path) != null or at($proj; $n.path) != null)
+      | "WARN  \($n.path) is no longer read; use \($n.use)"
+    ] as $renamed
+
+  | ($strict + $floors + $core_values + $unset + $bad_exc + $renamed) as $all
   | ($all[]),
-    "== Result: \([$all[] | select(startswith("FAIL"))] | length) failures, \($bad_exc | length) warnings"
+    "== Result: \([$all[] | select(startswith("FAIL"))] | length) failures, \([$all[] | select(startswith("WARN"))] | length) warnings"
 ')
 echo "$out"
 if grep -q '^FAIL' <<<"$out"; then exit 1; fi

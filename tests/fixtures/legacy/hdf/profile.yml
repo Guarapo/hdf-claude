@@ -1,0 +1,2 @@
+meta: { level: project, name: demo }
+drive: { calibration_min_tasks: 10 }

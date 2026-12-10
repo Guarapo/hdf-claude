@@ -13,7 +13,7 @@ Licensing
 
 Attribution
 
-This work adapts the Hybrid Delivery Framework (HDF) v0.8.2, Guarapo Labs,
+This work adapts the Hybrid Delivery Framework (HDF) v0.10.4, Guarapo Labs,
 https://guarapo.org, licensed under CC BY-SA 4.0. Changes: the framework rules
 are summarized, tagged with their source and mapped to how this plugin
 enforces them; agent and skill instructions are written for Claude Code.

@@ -1,0 +1,2 @@
+meta: { level: project, name: demo }
+github: { branches: { auto_deploy: [release, deploy.prod] } }

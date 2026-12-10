@@ -2,22 +2,26 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Guarapo/hdf-claude/telemetry/schema.json",
   "title": "HDF task event",
-  "description": "One execution event per task. Metadata only: no titles, content, prompts, transcripts, secrets or personal data. Enough to rebuild each execution, including failed attempts and cancelled tasks.",
+  "description": "One execution event per task, HDF v0.10.4. Metadata only: no titles, content, prompts, transcripts, commands, paths, free-text block reasons, secrets or personal data. Enough to rebuild each execution and each state visit, including failed attempts and cancelled tasks.",
   "type": "object",
   "additionalProperties": false,
   "required": ["task_id", "project_id", "event_type", "timestamp", "source", "agent_function", "attempt_id", "rework"],
   "properties": {
     "task_id": { "type": "string" },
-    "previous_task_id": { "description": "Set when a client verdict rejection created this task (core rule 14).", "type": ["string", "null"] },
+    "previous_task_id": { "description": "Set when a client verdict rejection created this task (rule 24).", "type": ["string", "null"] },
     "project_id": { "type": "string" },
     "cycle": { "type": "integer", "minimum": 1 },
     "event_type": {
-      "enum": ["start", "state_change", "attempt", "rejection", "block", "unblock", "internal_acceptance", "verdict", "cancellation", "end"]
+      "description": "state_change records the exit of one state visit and the entry to the next; return marks a change back to an earlier state; wait_start and wait_end bound a human wait and need waiting_on_role; session_start, session_end and last_activity record the session (rule 26, DEC-108). approval, approval_invalidated, integration, deployment, rollback and correction record the release (rules 6 to 12).",
+      "enum": ["start", "state_change", "return", "attempt", "rejection", "block", "unblock", "wait_start", "wait_end",
+               "session_start", "session_end", "last_activity", "internal_acceptance",
+               "approval", "approval_invalidated", "integration", "deployment", "rollback", "correction",
+               "verdict", "cancellation", "end"]
     },
     "from_state": { "type": ["string", "null"] },
     "to_state": { "type": ["string", "null"] },
     "timestamp": { "type": "string", "format": "date-time" },
-    "source": { "enum": ["ci", "tracker", "agent", "manual"] },
+    "source": { "enum": ["ci", "tracker", "agent", "manual", "mechanism"] },
     "agent_function": { "enum": ["planner", "generator", "evaluator", "specialist"] },
     "model_version": { "type": "string" },
     "harness_version": { "type": "string" },
@@ -28,6 +32,10 @@
     "hp_debited": { "type": ["number", "null"] },
     "human_minutes": { "type": ["number", "null"] },
     "agent_hours": { "type": ["number", "null"] },
+    "effort_quality": {
+      "description": "How the effort in this event was obtained. Only measured or declared effort counts for calibration errors (rule 35).",
+      "enum": ["measured", "declared", "session_interval", "unknown", null]
+    },
     "ai_cost": { "type": ["number", "null"] },
     "rework": { "type": "boolean" },
     "blocker_owner_role": {
@@ -39,8 +47,52 @@
       "enum": ["waiting_client", "waiting_specialist", "ambiguous_criterion", "credentials", "environment", "external_dependency", "budget", "other", null]
     },
     "blocker_next_action": {
-      "description": "Closed code for the next action (core rule 15).",
+      "description": "Closed code for the next action (rule 25).",
       "enum": ["ask_client", "ask_specialist", "grant_access", "fix_environment", "replan", "wait", null]
+    },
+    "waiting_on_role": {
+      "description": "Who has to act during a human wait (rule 26). A role, never a person's name.",
+      "enum": ["client", "specialist", "agent", "vendor", "infrastructure", null]
+    },
+    "session_state": {
+      "description": "unknown when the session close is missing; the visit stays open until an explicit transition (rule 26).",
+      "enum": ["open", "closed", "unknown", null]
+    },
+    "content_id": {
+      "description": "Exact version that was evaluated and approved, e.g. a commit SHA or tree hash (rules 6 and 9).",
+      "type": ["string", "null"]
+    },
+    "approval_ref": {
+      "description": "Reference to the approval record in the protected control, which identifies the person. Telemetry keeps the reference, not the identity.",
+      "type": ["string", "null"]
+    },
+    "approver_role": {
+      "description": "Who approved: the responsible specialist or the substitute designated by the profile (rule 6).",
+      "enum": ["specialist", "substitute", null]
+    },
+    "approval_control": {
+      "description": "Profile value release.approval.control.",
+      "type": ["string", "null"]
+    },
+    "approval_mechanism": {
+      "description": "Profile value release.approval.mechanism.",
+      "type": ["string", "null"]
+    },
+    "irreversible": {
+      "description": "The approval marks the action as irreversible and carries a correction plan (rule 12).",
+      "type": ["boolean", "null"]
+    },
+    "rollback_signal": {
+      "description": "Identifier of the measurable signal in the approved rollback plan, not its data (rule 11).",
+      "type": ["string", "null"]
+    },
+    "triggered_by": {
+      "description": "What started a rollback. HDF v0.10.4 defines only the plan's signal (rule 11).",
+      "enum": ["signal", null]
+    },
+    "target_version": {
+      "description": "Previous version that the rollback applies, as named in the approved plan.",
+      "type": ["string", "null"]
     },
     "evidence_ref": {
       "description": "Reference to the evidence (CI run URL, PR id), not its content.",

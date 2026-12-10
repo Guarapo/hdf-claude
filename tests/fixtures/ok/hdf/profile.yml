@@ -1,4 +1,6 @@
 meta: { level: project, name: demo }
 verification: { risk_default: 3, retries_max: 2, domain_minimums: { seo: 4 } }
 data: { classification_default: confidential, authorized_destinations: [a.example] }
+drive: { second_rating_distance: 0.20, calibration: { min_cycles: 5, min_valid_observations_per_resource: 40 } }
+github: { branches: { auto_deploy: [release, deploy] } }
 exceptions: []
