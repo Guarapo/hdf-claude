@@ -1,0 +1,4 @@
+meta: { level: project, name: demo }
+drive: { calibration: { uncalibrated: use_default_weights } }
+exceptions:
+  - { path: drive.calibration.uncalibrated, reason: "pilot ended", approved_by: "profile authority", approved_on: "2026-12-04" }

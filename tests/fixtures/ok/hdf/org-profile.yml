@@ -1,5 +1,6 @@
 meta: { level: org, name: example }
 verification: { risk_default: 2, retries_max: 3, domain_minimums: { seo: 3 } }
 data: { classification_default: internal, authorized_destinations: [a.example, b.example] }
-drive: { calibration_min_cycles: 4, calibration_min_tasks: 30, second_rating_distance: 0.15 }
+drive: { second_rating_distance: 0.15, calibration: { min_cycles: 4, min_valid_observations_per_resource: 30, max_extension: 4, uncalibrated: keep_provisional } }
+github: { branches: { prod: main, auto_deploy: [release] } }
 finops: { debit_event: internal_acceptance }

@@ -1,4 +1,4 @@
-# Project profile for HDF v0.8.2.
+# Project profile for HDF v0.10.4.
 # It inherits hdf/org-profile.yml. Set here only what this project needs, and only
 # stricter than the organization (see the hdf plugin's profile/strictness.yml).
 # REQUIRED = value to define. hdf-check refuses to pass while one is left.
@@ -18,12 +18,23 @@ budget:
 
 github:
   repo: REQUIRED                # OWNER/REPO
+  # Add every branch of this repo that deploys to production automatically.
+  # It can only add to the organization's list.
+  # branches: { auto_deploy: [] }
 
 environments:
   qa:
     url: REQUIRED
     provisioning: REQUIRED
     cost: REQUIRED
+
+release:                        # HDF v0.10.4 §9
+  rollback:
+    signal: REQUIRED            # measurable signal that makes the mechanism revert
+    plan_tested_in_sprint0: REQUIRED  # date and evidence of the sprint 0 deploy and rollback test
+  irreversible_actions: REQUIRED  # list; it can only add to the organization's list
+  # Set the mechanism here when this client's own deploy process executes it:
+  # approval: { mechanism: client-deploy-process }
 
 verification:
   post_publish:

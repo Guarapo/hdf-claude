@@ -1,5 +1,5 @@
 # How a lower profile (project) may differ from the level above it (organization).
-# HDF: a profile can only be stricter (guia-hdf, Adoption profile; changelog v0.8.2 §2).
+# HDF v0.10.4 §2: a profile can only be stricter; the core admits no exception.
 #
 # Rules:
 #   min       project value >= org value (higher is stricter)
@@ -9,6 +9,7 @@
 #   subset    project list contains only items of the org list
 #   subset_glob  each project item equals or matches an org pattern (`*` = any
 #             characters), e.g. org "*.qa.example.com" allows "site.qa.example.com"
+#   superset  project list contains every item of the org list
 #   fixed     project value must equal the org value, unless an exception is recorded
 #
 # An exception is valid only for a non-Core rule, approved by the profile authority
@@ -22,18 +23,33 @@ rules:
   - { path: data.authorized_destinations, rule: subset_glob }
   - { path: isolation.network_allowlist, rule: subset_glob }
   - { path: evaluator.extra_allowed_commands, rule: subset }
-  - { path: drive.second_rating_distance, rule: max }
-  - { path: drive.calibration_min_cycles, rule: min }
-  - { path: drive.calibration_min_tasks, rule: min }
+  - { path: github.branches.auto_deploy, rule: superset }
+  - { path: release.irreversible_actions, rule: superset }
+  # A wider distance asks for a second rating more often, so higher is stricter.
+  - { path: drive.second_rating_distance, rule: min }
+  - { path: drive.calibration.min_cycles, rule: min }
+  - { path: drive.calibration.min_valid_observations_per_resource, rule: min }
+  - { path: drive.calibration.max_extension, rule: fixed }
   - { path: drive.weights, rule: fixed }
   - { path: finops.debit_event, rule: fixed }
+  - { path: finops.planning_hours.attribution, rule: fixed }
   - { path: telemetry.sink, rule: fixed }
   - { path: verdict.silence_treatment, rule: fixed }
   - { path: github.branches.prod, rule: fixed }
   - { path: workflow.states, rule: fixed }
   - { path: memory.review, rule: fixed }
 
-# Floors set by HDF Core. No profile can go below them, with or without exceptions.
+# Floors set by HDF Core (v0.10.4 §8, DEC-107). No profile can go below them,
+# with or without exceptions.
 core_floors:
-  - { path: drive.calibration_min_cycles, min: 4 }
-  - { path: drive.calibration_min_tasks, min: 30 }
+  - { path: drive.calibration.min_cycles, min: 4 }
+  - { path: drive.calibration.min_valid_observations_per_resource, min: 30 }
+
+# Values fixed by HDF Core. When set, the effective profile must hold this value.
+core_values:
+  - { path: drive.calibration.uncalibrated, value: keep_provisional }  # v0.10.4 §8, DEC-127
+
+# Keys from profiles written for HDF v0.8.2. check-profile warns when it finds them.
+renamed:
+  - { path: drive.calibration_min_cycles, use: drive.calibration.min_cycles }
+  - { path: drive.calibration_min_tasks, use: drive.calibration.min_valid_observations_per_resource }

@@ -1,6 +1,9 @@
 name: hdf-verify
 on:
   pull_request:
+  # A merge queue re-runs the check on the combined result before it integrates
+  # (HDF v0.10.4 §9, DEC-133).
+  merge_group:
 permissions:
   contents: read
 jobs:

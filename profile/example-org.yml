@@ -1,20 +1,22 @@
-# Example organization profile for HDF v0.8.2.
+# Example organization profile for HDF v0.10.4.
 # An organization copies this file, fills every REQUIRED value and ships it to its
 # projects as hdf/org-profile.yml (for example through its own plugin).
-# REQUIRED = value to define. hdf-check refuses to pass while one is left.
+# REQUIRED = value to define. hdf-check refuses to pass while one is left
+# (HDF v0.10.4 §10: if a required value is missing, the action does not start).
+# Rule numbers refer to the plugin's core/RULES.md.
 meta:
   level: org
   name: REQUIRED
-  version: "0.1.0"
-  hdf_version: "0.8.2"
+  version: "0.2.0"
+  hdf_version: "0.10.4"
 
-governance:                     # guia-hdf, Adoption profile
+governance:                     # §2, §3
   authority_approver: REQUIRED  # role that approves the profile and its exceptions
   arbiter: REQUIRED
   arbiter_deadline: REQUIRED
   absence_policy: REQUIRED      # who covers when the authority is away
 
-work:
+work:                           # §6
   unit: REQUIRED                # unit of work
   flow_start: REQUIRED
   flow_end: REQUIRED
@@ -33,6 +35,10 @@ workflow:                       # HDF state -> name in the organization's tracke
     closure: Closure
     blocked: Blocked
   blocked_counts_in_wip: true
+  flow_events:                  # §8, DEC-108 (rule 26)
+    audience: REQUIRED          # who may see the flow records
+    inactivity_interval: REQUIRED  # interval after which inactivity is flagged
+    block_categories: REQUIRED  # closed list of block codes
 
 verdict:
   mechanism: REQUIRED
@@ -41,35 +47,63 @@ verdict:
   urgent_work: REQUIRED
   warranty: REQUIRED
 
-github:
-  branches: { work: "feature/*", qa: REQUIRED, prod: main }
+github:                         # §9 (rules 4 and 5)
+  branches:
+    work: "feature/*"           # authorized test branches: the only QA scope in the repository
+    qa: REQUIRED
+    prod: main
+    auto_deploy: []             # every other branch that deploys to production automatically;
+                                # never QA. The guard hook denies pushes to these.
   required_check: criteria      # job name in .github/workflows/hdf-verify.yml
 
+release:                        # §9 (rules 6 to 12)
+  approval:
+    control: REQUIRED           # where the specialist approves personally, outside the work
+                                # session, e.g. github-review or github-environment-review
+    mechanism: REQUIRED         # what executes after the approval, e.g. github-merge-queue
+                                # or client-deploy-process
+    substitute: REQUIRED        # role designated to approve when it takes on the responsible function
+  rollback:
+    signal: REQUIRED            # measurable signal that makes the mechanism revert
+    plan_tested_in_sprint0: REQUIRED  # date and evidence of the sprint 0 deploy and rollback test
+  irreversible_actions: REQUIRED  # list of action types that are marked irreversible and carry
+                                # a correction plan. HDF v0.10.4 gives no minimum list.
+
 verification:
-  risk_default: REQUIRED        # verification level 1-5 (not the DRIVE dimension R)
+  risk_default: REQUIRED        # minimum verification level 1-5 for every task; the task's DRIVE R
+                                # applies when higher (§7). See "Known ambiguities" in RULES.md.
   domain_minimums: {}           # domain: minimum level, e.g. { seo: 3, payments: 5 }
   retries_max: REQUIRED
 
 limits:
   wip_limit_hp: REQUIRED
 
-drive:                          # guia-planeacion-finops
-  status: provisional           # weights and bands stay provisional until calibrated
+drive:                          # §4, §8
+  status: provisional           # weights and bands stay provisional until calibrated (rule 32)
   weights: { D: 0.20, R: 0.15, I: 0.15, V: 0.30, E: 0.20 }
-  second_rating_distance: 0.15
-  calibration_min_cycles: 4
-  calibration_min_tasks: 30
+  second_rating_distance: 0.15  # second rating when S is this close or closer to a band limit (rule 30)
+  calibration:                  # rule 33 (DEC-107, DEC-116, DEC-127)
+    min_cycles: 4               # per organization; can only go up
+    min_valid_observations_per_resource: 30  # can only go up
+    max_extension: REQUIRED     # fixed before the pilot, e.g. 4 additional cycles
+    uncalibrated: keep_provisional  # fixed by HDF core: keep the provisional parameter and
+                                # sell below the ceiling; keep measuring; calibrate at 30
 
 finops:
   debit_event: REQUIRED         # when HP is debited, e.g. internal acceptance or delivery
   ledger_carry_over: REQUIRED   # whether unused HP carries over
   ceiling_inputs: { H: REQUIRED, M: REQUIRED, t: REQUIRED, B: REQUIRED, c_m: REQUIRED, A: REQUIRED, a: REQUIRED, r: REQUIRED }
+  planning_hours:               # §5, DEC-106, DEC-112 (rule 31)
+    attribution: REQUIRED       # task (counted in a and in the task's effort) or
+                                # period (deducted from A, left out of effort per HP)
+    shared_session_key: REQUIRED  # documented key that splits a shared session across tasks;
+                                # needed when attribution is task
 
 data:
   classification_default: REQUIRED   # public, internal, confidential or sensitive
   authorized_destinations: []        # hosts the agent may reach or publish to
 
-isolation:                      # core rule 11
+isolation:                      # rule 14
   environment: REQUIRED         # e.g. devcontainer per client
   network_allowlist: []
   agent_credentials: REQUIRED   # e.g. per agent and per client, separate from the developer's

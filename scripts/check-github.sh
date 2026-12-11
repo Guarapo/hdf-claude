@@ -32,6 +32,8 @@ BRANCHES="${HDF_BRANCHES:-$(echo "$(profile_value .github.branches.prod) $(profi
 BRANCHES="${BRANCHES:-main}"
 STATUS_CHECK="${HDF_STATUS_CHECK:-$(profile_value .github.required_check)}"
 STATUS_CHECK="${STATUS_CHECK:-criteria}"
+PROD="$(profile_value .github.branches.prod)"
+PROD="${PROD:-main}"
 
 fails=0
 warns=0
@@ -46,7 +48,7 @@ api() {
   if [ $# -ge 2 ]; then gh api "$1" --jq "$2" 2>/dev/null; else gh api "$1" 2>/dev/null; fi
 }
 
-echo "== Date: $(date -u +%FT%TZ)  Repo: $REPO  Branches: $BRANCHES  Check: $STATUS_CHECK"
+echo "== Date: $(date -u +%FT%TZ)  Repo: $REPO  Branches: $BRANCHES  Prod: $PROD  Check: $STATUS_CHECK"
 
 echo "== Token identity"
 login=$(api user .login) || login="(unknown)"
@@ -102,6 +104,21 @@ for b in $BRANCHES; do
   expect "$check"      "requires the check '$STATUS_CHECK'"  "does not require the check '$STATUS_CHECK'"
   if [ "$admins" = "true" ]; then ok "applies to admins too (classic)"
   else warn "classic protection does not apply to admins, or rulesets are used: check bypass by hand"; fi
+
+  if [ "$b" = "$PROD" ]; then
+    # A change in the evaluated content invalidates the approval (rule 9, DEC-126, DEC-133).
+    stale=$(jq -n --argjson r "$rules" --arg c "$classic" '
+      ($c != "" and (($c|fromjson).required_pull_request_reviews.dismiss_stale_reviews // false))
+      or any($r[]; .type == "pull_request" and (.parameters.dismiss_stale_reviews_on_push // false))')
+    last_push=$(jq -n --argjson r "$rules" --arg c "$classic" '
+      ($c != "" and (($c|fromjson).required_pull_request_reviews.require_last_push_approval // false))
+      or any($r[]; .type == "pull_request" and (.parameters.require_last_push_approval // false))')
+    if [ "$stale" = "true" ] || [ "$last_push" = "true" ]; then
+      ok "a new push invalidates the approval (dismiss stale: $stale, approve last push: $last_push) (rule 9)"
+    else
+      fail "a new push keeps the old approval: enable dismiss stale reviews or require approval of the most recent push (rule 9)"
+    fi
+  fi
 done
 
 echo "== CODEOWNERS"
@@ -119,7 +136,7 @@ if ! secrets=$(api "repos/$REPO/actions/secrets" '.secrets[].name'); then
   fail "cannot list them"
 elif [ -n "$secrets" ]; then
   while IFS= read -r s; do echo "  name: $s"; done <<< "$secrets"
-  warn "repo-level secrets exist: the agent space can see them; confirm none is a production secret (core rule 7)"
+  warn "repo-level secrets exist: the agent space can see them; confirm none is a production secret (rule 3)"
 else
   ok "no repo-level secrets"
 fi
@@ -138,7 +155,9 @@ for e in qa production; do
   fi
   if [ "$e" = "production" ]; then
     reviewers=$(api "repos/$REPO/environments/$e" '[.protection_rules[]? | select(.type == "required_reviewers")] | length')
-    expect "$([ "${reviewers:-0}" -ge 1 ] && echo true)" "production requires reviewers (core rule 6)" "production does not require reviewers (core rule 6)"
+    expect "$([ "${reviewers:-0}" -ge 1 ] && echo true)" "production requires reviewers (rule 6)" "production does not require reviewers (rule 6)"
+    self=$(api "repos/$REPO/environments/$e" 'any(.protection_rules[]?; .type == "required_reviewers" and (.prevent_self_review // false))')
+    expect "$self" "production prevents self-review (rule 8)" "production allows self-review: enable prevent_self_review (rule 8)"
   fi
 done
 

@@ -1,6 +1,6 @@
 # tests/
 
-Protected by CODEOWNERS (HDF core rule 2). The agent proposes changes here only on a branch, for human review.
+Protected by CODEOWNERS (HDF rule 2 in the hdf plugin's core/RULES.md). The agent proposes changes here only on a branch, for human review.
 
 `tests/run.sh` is the single entry point that CI (`.github/workflows/hdf-verify.yml`) runs.
 

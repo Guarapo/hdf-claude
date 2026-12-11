@@ -1,4 +1,5 @@
 meta: { level: project, name: demo }
-drive: { calibration_min_cycles: 2 }
+drive: { calibration: { min_cycles: 2, min_valid_observations_per_resource: 20 } }
 exceptions:
-  - { path: drive.calibration_min_cycles, reason: "small pilot", approved_by: "profile authority", approved_on: "2026-12-04" }
+  - { path: drive.calibration.min_cycles, reason: "small pilot", approved_by: "profile authority", approved_on: "2026-12-04" }
+  - { path: drive.calibration.min_valid_observations_per_resource, reason: "small pilot", approved_by: "profile authority", approved_on: "2026-12-04" }

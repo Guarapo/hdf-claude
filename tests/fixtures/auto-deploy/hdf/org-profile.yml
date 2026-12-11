@@ -1,0 +1,2 @@
+meta: { level: org, name: example }
+github: { branches: { work: "feature/*", qa: development, prod: main, auto_deploy: [release] } }
