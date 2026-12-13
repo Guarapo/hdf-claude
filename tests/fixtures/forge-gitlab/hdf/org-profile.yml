@@ -1,0 +1,3 @@
+meta: { level: org, name: example }
+repository: { forge: gitlab, branches: { prod: trunk, auto_deploy: [live] } }
+evaluator: { extra_allowed_commands: ["glab mr view"] }

@@ -47,14 +47,18 @@ verdict:
   urgent_work: REQUIRED
   warranty: REQUIRED
 
-github:                         # §9 (rules 4 and 5)
+repository:                     # §9 (rules 4 and 5). `github:` is still read as an alias.
+  forge: github                 # where the code is hosted. The guard knows github and gitlab;
+                                # check-forge audits github only, other forges fail the audit
+                                # until a person checks them by hand.
   branches:
     work: "feature/*"           # authorized test branches: the only QA scope in the repository
     qa: REQUIRED
     prod: main
     auto_deploy: []             # every other branch that deploys to production automatically;
                                 # never QA. The guard hook denies pushes to these.
-  required_check: criteria      # job name in .github/workflows/hdf-verify.yml
+  required_check: criteria      # name of the verification job (on GitHub, the job in
+                                # .github/workflows/hdf-verify.yml)
 
 release:                        # §9 (rules 6 to 12)
   approval:

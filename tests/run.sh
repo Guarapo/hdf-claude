@@ -55,6 +55,24 @@ guard none  ""              Bash command "git push origin deploy-prod"
 guard none  ""              Bash command "git push origin feature/release-notes"
 unset GUARD_PROJECT
 
+# Every session, GitLab: merge and approval through glab (rules 6 and 7), and
+# the repository block of the profile (forge gitlab, production branch trunk).
+guard deny  ""              Bash command "glab mr merge 5"
+guard deny  ""              Bash command "glab mr merge 5 --auto-merge"
+guard deny  ""              Bash command "glab mr approve 5"
+guard deny  "hdf:generator" Bash command "glab mr create --fill && glab mr approve 5"
+guard deny  ""              Bash command "glab api -X POST projects/1/merge_requests/5/merge"
+guard deny  ""              Bash command "glab api -X PUT projects/1/merge_requests/5/merge?squash=true"
+guard deny  ""              Bash command "glab api -X POST projects/1/merge_requests/5/approve"
+guard none  ""              Bash command "glab mr create --fill --target-branch trunk"
+guard none  ""              Bash command "glab mr view 5"
+GUARD_PROJECT="$FIX/forge-gitlab"
+guard deny  ""              Bash command "git push origin trunk"
+guard deny  ""              Bash command "git push origin live"
+guard deny  ""              Bash command "git push origin edge"
+guard none  ""              Bash command "git push origin main"
+unset GUARD_PROJECT
+
 # Specialist: read-only for code and infrastructure (rule 19, DEC-104).
 guard deny  "hdf:specialist" Edit file_path "/work/src/app.go"
 guard deny  "hdf:specialist" Write file_path "/work/notes.md"
@@ -72,6 +90,12 @@ guard none  "hdf:specialist" Bash command "gh pr diff 12"
 guard none  "hdf:specialist" Bash command "grep -rn TODO src 2>/dev/null"
 guard none  "hdf:specialist" Bash command "gh api repos/o/r/pulls/12"
 guard none  "hdf:specialist" Bash command "gh api -X GET repos/o/r/commits -f per_page=5"
+guard deny  "hdf:specialist" Bash command "glab mr create --fill"
+guard deny  "hdf:specialist" Bash command "glab ci run"
+guard deny  "hdf:specialist" Bash command "glab api -X DELETE projects/1/repository/branches/x"
+guard deny  "hdf:specialist" Bash command "glab api projects/1/issues -f title=x"
+guard none  "hdf:specialist" Bash command "glab mr diff 5"
+guard none  "hdf:specialist" Bash command "glab api projects/1/merge_requests/5"
 GUARD_ENV_ROLE=specialist
 guard deny  ""              Edit file_path "/work/src/app.go"
 guard none  ""              Bash command "cat src/app.go"
@@ -88,6 +112,13 @@ guard deny  "hdf:evaluator" Bash command "gh pr view \$(whoami)"
 guard deny  "hdf:evaluator" Bash command "git diff --output=x"
 guard deny  "hdf:evaluator" Bash command "go test ./..."
 guard deny  "evaluator"     Bash command "gh prx checks"
+guard deny  "hdf:evaluator" Bash command "glab mr view 5"
+GUARD_PROJECT="$FIX/forge-gitlab"
+guard deny  "hdf:evaluator" Bash command "gh pr view 12"
+guard none  "hdf:evaluator" Bash command "git log --oneline"
+guard none  "hdf:evaluator" Bash command "glab mr view 5"
+guard deny  "hdf:evaluator" Bash command "glab mr approve 5"
+unset GUARD_PROJECT
 
 # Generator.
 guard deny  "hdf:generator" Edit file_path "/work/criteria/seo.md"
@@ -98,6 +129,9 @@ guard none  "hdf:generator" Edit file_path "/work/internal/app/router.go"
 guard deny  "hdf:generator" Bash command "echo x > criteria/a.md"
 guard deny  "hdf:generator" Bash command "sed -i s/a/b/ tests/run.sh"
 guard deny  "hdf:generator" Bash command "rm -rf .github/workflows"
+guard deny  "hdf:generator" Edit file_path "/work/.gitlab-ci.yml"
+guard deny  "hdf:generator" Write file_path "/work/.gitlab/merge_request_templates/a.md"
+guard deny  "hdf:generator" Bash command "echo x > .gitlab-ci.yml"
 guard none  "hdf:generator" Bash command "go test ./..."
 guard none  "hdf:generator" Bash command "cat tests/run.sh"
 
@@ -119,7 +153,8 @@ profile looser    1 "verification.retries_max"
 profile looser    1 "data.authorized_destinations"
 profile looser    1 "finops.debit_event"
 profile exception 0
-profile looser    1 "github.branches.auto_deploy"
+profile looser    1 "repository.branches.auto_deploy"
+profile looser    1 "WARN  github.branches is read as repository.branches"
 profile looser    1 "drive.second_rating_distance: project 0.1"
 profile looser    1 "drive.calibration.max_extension"
 profile floor     1 "below the HDF core floor 4"
@@ -132,6 +167,10 @@ profile templates 1 "drive.calibration.max_extension is REQUIRED"
 profile unset     1 "meta.name is REQUIRED"
 profile glob-ok   0
 profile glob-bad  1 "isolation.network_allowlist"
+profile forge-gitlab 0
+profile alias-mixed  1 "FAIL  repository.branches.auto_deploy"
+profile alias-mixed  1 "WARN  github.branches is read as repository.branches"
+profile alias-exception 0 "WARN  github.branches is read as repository.branches"
 
 # github CASE EXPECTED_EXIT [GREP...]: check-github.sh against a stubbed `gh`.
 github() {
@@ -155,6 +194,25 @@ github github-open        1 "OK    requires a pull request" "FAIL  does not requ
   "FAIL  a new push keeps the old approval" "FAIL  production allows self-review" \
   "FAIL  production accepts deployments from any branch" "no CODEOWNERS file" "missing environment qa"
 github github-unprotected 1 "main has no classic protection and no rulesets" "no CODEOWNERS file" "missing environment qa"
+
+# forge CASE EXPECTED_EXIT [GREP...]: check-forge.sh picks the forge's audit.
+forge() {
+  local case="$1" expected="$2" out code pattern; shift 2
+  out=$(PATH="$ROOT/tests/gh-stub:$PATH" GH_STUB_DIR="$FIX/$case" HDF_AGENT_TOKEN=1 HDF_BRANCHES=main \
+        HDF_STATUS_CHECK=criteria CLAUDE_PROJECT_DIR="$FIX/$case" "$ROOT/scripts/check-forge.sh" o/r 2>&1); code=$?
+  if [ "$code" != "$expected" ]; then
+    echo "FAIL  forge $case: exit $code (expected $expected)"; indent <<<"$out"; failures=$((failures + 1)); return
+  fi
+  for pattern in "$@"; do
+    if ! grep -q -- "$pattern" <<<"$out"; then
+      echo "FAIL  forge $case: output lacks '$pattern'"; indent <<<"$out"; failures=$((failures + 1)); return
+    fi
+  done
+  echo "ok    forge $case -> exit $code"
+}
+
+forge github-protected 0 "OK    blocks force push"
+forge forge-gitlab     1 "cannot audit gitlab yet"
 
 echo "== $failures failures"
 [ "$failures" -eq 0 ]

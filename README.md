@@ -19,9 +19,9 @@ HDF precedence: Core > organization decisions > non-core text > organization pro
 | Path | What |
 | --- | --- |
 | `agents/` | `planner`, `generator`, `evaluator` (invoked as `hdf:planner`, and so on) |
-| `hooks/hooks.json`, `scripts/guard.sh` | PreToolUse guard. Every session: no push to the production branch or to `auto_deploy` branches, no force push, no direct merge (`gh pr merge --auto` arms the protected mechanism), no approval. Evaluator read-only. Generator cannot change protected paths. Specialist session read-only for code and infrastructure |
+| `hooks/hooks.json`, `scripts/guard.sh` | PreToolUse guard. Every session: no push to the production branch or to `auto_deploy` branches, no force push, no direct merge (on GitHub, `gh pr merge --auto` arms the protected mechanism), no approval, with `gh` or `glab`. Evaluator read-only. Generator cannot change protected paths. Specialist session read-only for code and infrastructure |
 | `skills/hdf-bootstrap` | Adds the repo-bound files from `templates/` without overwriting |
-| `skills/hdf-check` | `check-profile.sh` (strictness, core floors and values, values left) and `check-github.sh` (read-only GitHub audit, including stale approvals and self-review on production) |
+| `skills/hdf-check` | `check-profile.sh` (strictness, core floors and values, values left) and `check-forge.sh`, which runs the forge's read-only audit: `check-github.sh` on GitHub (including stale approvals and self-review on production). A forge without an audit fails |
 | `profile/` | `strictness.yml` and an example organization profile |
 | `telemetry/schema.json` | JSON Schema for task events (metadata only) |
 | `templates/` | CODEOWNERS, CI workflow, `criteria/`, `tests/`, `hdf/profile.yml`, `.claude/settings.json` |
@@ -46,13 +46,31 @@ The guard applies to subagents by their type, and to an agent running as the mai
 | Role | How the guard knows it | What the guard does |
 | --- | --- | --- |
 | `planner`, `generator`, `evaluator` | Subagent type `hdf:<role>`, or `HDF_AGENT_ROLE` | See `agents/` |
-| `specialist` | `HDF_AGENT_ROLE=specialist`, or an agent type ending in `:specialist` | Read-only session for code and infrastructure (HDF v0.10.4 §3, DEC-104): denies edits and shell commands that write, commit, push, create or merge pull requests, run workflows or send write requests through `gh api` |
+| `specialist` | `HDF_AGENT_ROLE=specialist`, or an agent type ending in `:specialist` | Read-only session for code and infrastructure (HDF v0.10.4 §3, DEC-104): denies edits and shell commands that write, commit, push, create or merge pull requests, run workflows or pipelines, or send write requests through `gh api` or `glab api` |
 
 No session can approve a pull request or merge one directly. The specialist approves personally in the protected control (for example a GitHub review in the browser), outside any agent session, and a protected mechanism (for example a merge queue, or the client's deploy process) executes the action.
 
+## Forges
+
+The rules speak of the repository, the protected control and the protected
+mechanism, not of one forge. The profile names the forge in `repository.forge`
+(default `github`); repository settings live under `repository` (`repo`,
+`branches`, `required_check`). The old `github` block is still read, and
+`check-profile` warns to rename it.
+
+| Part | Any forge | GitHub | GitLab |
+| --- | --- | --- | --- |
+| Guard: push to production or `auto_deploy`, force push | yes (`git`) | | |
+| Guard: no direct merge, no approval | | `gh` | `glab` |
+| Guard: specialist session writes nothing | `git`, files | `gh` | `glab` |
+| Guard: Evaluator read commands | `git` reads | `gh` reads | add them with `evaluator.extra_allowed_commands` |
+| Generator: protected CI configuration | | `.github/` | `.gitlab/`, `.gitlab-ci.yml` |
+| Audit (`check-forge.sh`) | | `check-github.sh` | fails: check by hand |
+| Verification job template | | `.github/workflows/hdf-verify.yml` | run `tests/run.sh` as the job named in `repository.required_check` |
+
 ## Tests
 
-`tests/run.sh` covers the guard hook, the profile check and the GitHub audit (against a stubbed `gh`). CI runs it with shellcheck.
+`tests/run.sh` covers the guard hook (with `gh` and `glab`), the profile check (with the `github` alias), the forge audit and the GitHub audit (against a stubbed `gh`). CI runs it with shellcheck.
 
 ## License
 

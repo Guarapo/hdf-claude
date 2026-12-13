@@ -1,0 +1,4 @@
+meta: { level: project, name: demo }
+repository: { repo: group/demo, branches: { auto_deploy: [live, edge] } }
+evaluator: { extra_allowed_commands: ["glab mr view"] }
+exceptions: []
