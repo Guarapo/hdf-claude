@@ -47,7 +47,7 @@ verdict:
   urgent_work: REQUIRED
   warranty: REQUIRED
 
-repository:                     # §9 (rules 4 and 5). `github:` is still read as an alias.
+repository:                     # §9 (rules 4 and 5)
   forge: github                 # where the code is hosted. The guard knows github and gitlab;
                                 # check-forge audits github only, other forges fail the audit
                                 # until a person checks them by hand.

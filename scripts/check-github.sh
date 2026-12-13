@@ -6,15 +6,14 @@
 # the identity of the token that ran it.
 #
 # Defaults come from the effective profile (hdf/org-profile.yml + hdf/profile.yml):
-# repository.repo, repository.branches.qa and .prod, repository.required_check
-# (the old names under github are still read).
+# repository.repo, repository.branches.qa and .prod, repository.required_check.
 # check-forge.sh runs this script when repository.forge is github.
 #
 # Exit code: 0 when every check passes, 1 when at least one check fails.
 #
 # Environment:
 #   HDF_BRANCHES       branches to audit (default: profile prod and qa branches)
-#   HDF_STATUS_CHECK   required status check (default: profile github.required_check, else "criteria")
+#   HDF_STATUS_CHECK   required status check (default: profile repository.required_check, else "criteria")
 #   HDF_AGENT_TOKEN=1  the token in use is the agent's token: it must not be admin
 set -uo pipefail
 
@@ -28,13 +27,13 @@ profile_value() { # profile_value YQ_PATH: project value, else org value
   done
 }
 
-REPO="${1:-$(profile_value '.repository.repo // .github.repo')}"
+REPO="${1:-$(profile_value .repository.repo)}"
 [ -n "$REPO" ] || { echo "usage: check-github.sh OWNER/REPO (or set repository.repo in hdf/profile.yml)"; exit 1; }
-BRANCHES="${HDF_BRANCHES:-$(echo "$(profile_value '.repository.branches.prod // .github.branches.prod') $(profile_value '.repository.branches.qa // .github.branches.qa')" | xargs)}"
+BRANCHES="${HDF_BRANCHES:-$(echo "$(profile_value .repository.branches.prod) $(profile_value .repository.branches.qa)" | xargs)}"
 BRANCHES="${BRANCHES:-main}"
-STATUS_CHECK="${HDF_STATUS_CHECK:-$(profile_value '.repository.required_check // .github.required_check')}"
+STATUS_CHECK="${HDF_STATUS_CHECK:-$(profile_value .repository.required_check)}"
 STATUS_CHECK="${STATUS_CHECK:-criteria}"
-PROD="$(profile_value '.repository.branches.prod // .github.branches.prod')"
+PROD="$(profile_value .repository.branches.prod)"
 PROD="${PROD:-main}"
 
 fails=0

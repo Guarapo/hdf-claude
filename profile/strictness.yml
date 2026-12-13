@@ -49,12 +49,10 @@ core_floors:
 core_values:
   - { path: drive.calibration.uncalibrated, value: keep_provisional }  # v0.10.4 §8, DEC-127
 
-# Old names that are still read: check-profile copies each into its new place
-# (when the new one is not set) and warns. The guard and the audit read both.
-aliases:
-  - { path: github.repo, use: repository.repo }
-  - { path: github.branches, use: repository.branches }
-  - { path: github.required_check, use: repository.required_check }
+# Keys that moved and are not read any more. check-profile fails when it finds
+# one: the guard would not see its values (e.g. production branches).
+moved:
+  - { path: github, use: repository }
 
 # Keys from profiles written for HDF v0.8.2. check-profile warns when it finds them.
 renamed:

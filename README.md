@@ -55,8 +55,8 @@ No session can approve a pull request or merge one directly. The specialist appr
 The rules speak of the repository, the protected control and the protected
 mechanism, not of one forge. The profile names the forge in `repository.forge`
 (default `github`); repository settings live under `repository` (`repo`,
-`branches`, `required_check`). The old `github` block is still read, and
-`check-profile` warns to rename it.
+`branches`, `required_check`). A profile with the old `github` block fails
+`check-profile`: move it to `repository`.
 
 | Part | Any forge | GitHub | GitLab |
 | --- | --- | --- | --- |
@@ -70,7 +70,7 @@ mechanism, not of one forge. The profile names the forge in `repository.forge`
 
 ## Tests
 
-`tests/run.sh` covers the guard hook (with `gh` and `glab`), the profile check (with the `github` alias), the forge audit and the GitHub audit (against a stubbed `gh`). CI runs it with shellcheck.
+`tests/run.sh` covers the guard hook (with `gh` and `glab`), the profile check, the forge audit and the GitHub audit (against a stubbed `gh`). CI runs it with shellcheck.
 
 ## License
 

@@ -39,12 +39,11 @@ profile_list() {
   return 0
 }
 
-# Repository settings live under `repository`; `github` is still read as an alias.
 prod_branch() {
   local b=""
   if command -v yq >/dev/null; then
     for f in "$project/hdf/org-profile.yml" "$project/hdf/profile.yml"; do
-      [ -f "$f" ] && b=$(yq -r '.repository.branches.prod // .github.branches.prod // ""' "$f" 2>/dev/null || true)
+      [ -f "$f" ] && b=$(yq -r '.repository.branches.prod // ""' "$f" 2>/dev/null || true)
       [ -n "$b" ] && [ "$b" != "REQUIRED" ] && break
     done
   fi
@@ -99,7 +98,7 @@ if [ "$tool" = "Bash" ]; then
       fi
       decide deny "push to '$b' is not allowed: it deploys automatically to production (rules 4 and 5)"
     fi
-  done < <(printf '%s\n' "$prod"; profile_list '(.repository.branches.auto_deploy // .github.branches.auto_deploy)')
+  done < <(printf '%s\n' "$prod"; profile_list '.repository.branches.auto_deploy')
 
   while IFS= read -r seg; do
     [ -z "$seg" ] && continue

@@ -1,2 +1,0 @@
-meta: { level: org, name: example }
-github: { branches: { prod: main } }

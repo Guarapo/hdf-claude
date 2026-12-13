@@ -1,3 +1,2 @@
 meta: { level: project, name: demo }
-repository: { branches: { auto_deploy: [] } }
 exceptions: []

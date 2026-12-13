@@ -1,4 +1,0 @@
-meta: { level: project, name: demo }
-github: { branches: { prod: trunk } }
-exceptions:
-  - { path: github.branches.prod, value: trunk, reason: "the client releases from trunk", approved_by: "profile authority", approved_on: "2026-12-13" }
