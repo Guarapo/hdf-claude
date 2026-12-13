@@ -154,7 +154,6 @@ profile looser    1 "data.authorized_destinations"
 profile looser    1 "finops.debit_event"
 profile exception 0
 profile looser    1 "repository.branches.auto_deploy"
-profile looser    1 "WARN  github.branches is read as repository.branches"
 profile looser    1 "drive.second_rating_distance: project 0.1"
 profile looser    1 "drive.calibration.max_extension"
 profile floor     1 "below the HDF core floor 4"
@@ -168,9 +167,7 @@ profile unset     1 "meta.name is REQUIRED"
 profile glob-ok   0
 profile glob-bad  1 "isolation.network_allowlist"
 profile forge-gitlab 0
-profile alias-mixed  1 "FAIL  repository.branches.auto_deploy"
-profile alias-mixed  1 "WARN  github.branches is read as repository.branches"
-profile alias-exception 0 "WARN  github.branches is read as repository.branches"
+profile moved        1 "FAIL  github is not read any more: move it to repository"
 
 # github CASE EXPECTED_EXIT [GREP...]: check-github.sh against a stubbed `gh`.
 github() {
