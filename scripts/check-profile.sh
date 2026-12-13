@@ -6,7 +6,8 @@
 #      except where a valid exception is recorded;
 #   2. HDF core floors and core values hold;
 #   3. no REQUIRED value is left in the effective profile.
-# It also warns about keys renamed since HDF v0.8.2.
+# It also warns about keys renamed since HDF v0.8.2, and reads old names that
+# are still accepted (aliases, e.g. github.branches as repository.branches).
 # Prints the findings. Exit code: 0 when all checks pass, 1 otherwise.
 # Needs: jq, yq (mikefarah/yq v4).
 set -euo pipefail
@@ -26,11 +27,28 @@ if [ -f "$ORG_FILE" ]; then org=$(yq -o=json '.' "$ORG_FILE"); else echo "WARN  
 proj=$(yq -o=json '.' "$PROJ_FILE")
 rules=$(yq -o=json '.' "$PLUGIN_ROOT/profile/strictness.yml")
 
-out=$(jq -nr --argjson org "$org" --argjson proj "$proj" --argjson rules "$rules" '
+out=$(jq -nr --argjson org0 "$org" --argjson proj0 "$proj" --argjson rules "$rules" '
   def at($o; $path): $o | getpath($path | split("."));
+  # Aliases: an old name fills the new one when the new one is not set.
+  def unalias:
+    reduce ($rules.aliases // [])[] as $a (.;
+      if at(.; $a.path) != null and at(.; $a.use) == null
+      then setpath($a.use | split("."); at(.; $a.path)) else . end);
+  ($org0 | unalias) as $org | ($proj0 | unalias) as $proj
+  | [ ($rules.aliases // [])[] as $a
+      | select(at($org0; $a.path) != null or at($proj0; $a.path) != null)
+      | "WARN  \($a.path) is read as \($a.use); rename it"
+    ] as $aliased
+  |
+  # The old names of a path, for exceptions recorded before an alias.
+  def old_names($path):
+    [ ($rules.aliases // [])[] as $a
+      | select($path == $a.use or ($path | startswith($a.use + ".")))
+      | $a.path + ($path | ltrimstr($a.use)) ];
   def excepted($path):
-    any(($proj.exceptions // [])[];
-        .path == $path and (.approved_by // "") != "" and (.approved_on // "") != ""
+    old_names($path) as $old
+    | any(($proj.exceptions // [])[];
+        (.path == $path or (.path as $q | $old | index($q) != null)) and (.approved_by // "") != "" and (.approved_on // "") != ""
         and (.reason // "") != "");
   def num: (type == "number");
   def glob_re: "^" + (gsub("\\."; "\\.") | gsub("\\*"; ".*")) + "$";
@@ -82,7 +100,7 @@ out=$(jq -nr --argjson org "$org" --argjson proj "$proj" --argjson rules "$rules
       | "WARN  \($n.path) is no longer read; use \($n.use)"
     ] as $renamed
 
-  | ($strict + $floors + $core_values + $unset + $bad_exc + $renamed) as $all
+  | ($strict + $floors + $core_values + $unset + $bad_exc + $renamed + $aliased) as $all
   | ($all[]),
     "== Result: \([$all[] | select(startswith("FAIL"))] | length) failures, \([$all[] | select(startswith("WARN"))] | length) warnings"
 ')

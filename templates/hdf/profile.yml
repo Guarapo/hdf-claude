@@ -16,8 +16,8 @@ budget:
   period: REQUIRED              # e.g. monthly
   overage_policy: REQUIRED      # what happens when the limit is reached
 
-github:
-  repo: REQUIRED                # OWNER/REPO
+repository:
+  repo: REQUIRED                # the repository's path in the forge, e.g. OWNER/REPO
   # Add every branch of this repo that deploys to production automatically.
   # It can only add to the organization's list.
   # branches: { auto_deploy: [] }

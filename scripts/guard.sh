@@ -39,15 +39,28 @@ profile_list() {
   return 0
 }
 
+# Repository settings live under `repository`; `github` is still read as an alias.
 prod_branch() {
   local b=""
   if command -v yq >/dev/null; then
     for f in "$project/hdf/org-profile.yml" "$project/hdf/profile.yml"; do
-      [ -f "$f" ] && b=$(yq -r '.github.branches.prod // ""' "$f" 2>/dev/null || true)
+      [ -f "$f" ] && b=$(yq -r '.repository.branches.prod // .github.branches.prod // ""' "$f" 2>/dev/null || true)
       [ -n "$b" ] && [ "$b" != "REQUIRED" ] && break
     done
   fi
   echo "${b:-main}"
+}
+
+# forge: repository.forge of the project, else of the organization, else github.
+forge() {
+  local v=""
+  if command -v yq >/dev/null; then
+    for f in "$project/hdf/profile.yml" "$project/hdf/org-profile.yml"; do
+      [ -f "$f" ] && v=$(yq -r '.repository.forge // ""' "$f" 2>/dev/null || true)
+      [ -n "$v" ] && [ "$v" != "REQUIRED" ] && break
+    done
+  fi
+  echo "${v:-github}"
 }
 
 ere_escape() { printf '%s\n' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'; }
@@ -56,16 +69,17 @@ protected_path() { # protected_path PATH
   local p="${1#"$project"/}"
   p="${p#./}"
   case "$p" in
-    criteria/* | tests/* | hdf/* | .github/* | .claude/* | .devcontainer/* | CODEOWNERS) return 0 ;;
+    criteria/* | tests/* | hdf/* | .github/* | .gitlab/* | .gitlab-ci.yml | .claude/* | .devcontainer/* | CODEOWNERS) return 0 ;;
   esac
   return 1
 }
 
-# gh_segments SUBCOMMAND_RE prints each `gh <subcommand>` invocation in the
-# command, up to the next separator, one per line.
-gh_segments() {
-  grep -Eo "(^|[[:space:];&|(])gh[[:space:]]+$1([[:space:]][^;&|)]*)?" <<<"$cmd" || true
+# cli_segments CLI SUBCOMMAND_RE prints each `CLI <subcommand>` invocation in
+# the command, up to the next separator, one per line.
+cli_segments() {
+  grep -Eo "(^|[[:space:];&|(])$1[[:space:]]+$2([[:space:]][^;&|)]*)?" <<<"$cmd" || true
 }
+gh_segments() { cli_segments gh "$1"; }
 
 # Shell writes, reused by the Generator (protected paths) and the specialist (any path).
 writes='(>|[[:space:]]tee[[:space:]]|sed[[:space:]]+-i|(^|[[:space:];&|])(cp|mv|rm|truncate|chmod|ln|install)[[:space:]]|git[[:space:]]+(rm|mv|checkout|restore)[[:space:]])'
@@ -85,7 +99,7 @@ if [ "$tool" = "Bash" ]; then
       fi
       decide deny "push to '$b' is not allowed: it deploys automatically to production (rules 4 and 5)"
     fi
-  done < <(printf '%s\n' "$prod"; profile_list '.github.branches.auto_deploy')
+  done < <(printf '%s\n' "$prod"; profile_list '(.repository.branches.auto_deploy // .github.branches.auto_deploy)')
 
   while IFS= read -r seg; do
     [ -z "$seg" ] && continue
@@ -107,6 +121,18 @@ if [ "$tool" = "Bash" ]; then
   if grep -Eq '(^|[[:space:];&|(])gh[[:space:]]+api[[:space:]].*pulls/[0-9]+/reviews.*event=APPROVE' <<<"$cmd"; then
     decide deny "an agent never approves; the specialist approves personally in the protected control, outside the work session (rule 6)"
   fi
+
+  # GitLab (glab), whatever the profile's forge: a session may have glab even
+  # when the profile names another forge. No auto-merge exception here: the
+  # protected mechanism is configured in the forge, outside the session.
+  if [ -n "$(cli_segments glab 'mr[[:space:]]+merge')" ] \
+     || grep -Eq '(^|[[:space:];&|(])glab[[:space:]]+api[[:space:]].*merge_requests/[0-9]+/merge([[:space:]?]|$)' <<<"$cmd"; then
+    decide deny "the protected mechanism merges after the specialist's approval outside this session (rule 7)"
+  fi
+  if [ -n "$(cli_segments glab 'mr[[:space:]]+approve')" ] \
+     || grep -Eq '(^|[[:space:];&|(])glab[[:space:]]+api[[:space:]].*merge_requests/[0-9]+/approve([[:space:]?]|$)' <<<"$cmd"; then
+    decide deny "an agent never approves; the specialist approves personally in the protected control, outside the work session (rule 6)"
+  fi
 fi
 
 # --- Specialist session: read-only for code and infrastructure (DEC-104) --------
@@ -122,10 +148,15 @@ if [ "$role" = "specialist" ]; then
     gh_api_write='(^|[[:space:];&|(])gh[[:space:]]+api[[:space:]].*(-X|--method)[=[:space:]]*(POST|PUT|PATCH|DELETE)'
     gh_api_fields='(^|[[:space:];&|(])gh[[:space:]]+api[[:space:]].*[[:space:]](-f|-F|--field|--raw-field|--input)([=[:space:]]|$)'
     gh_api_get='(-X|--method)[=[:space:]]*GET'
+    glab_write='(^|[[:space:];&|(])glab[[:space:]]+(mr[[:space:]]+(create|merge|approve)|ci[[:space:]]+(run|retry|trigger))([[:space:]]|$)'
+    glab_api_write='(^|[[:space:];&|(])glab[[:space:]]+api[[:space:]].*(-X|--method)[=[:space:]]*(POST|PUT|PATCH|DELETE)'
+    glab_api_fields='(^|[[:space:];&|(])glab[[:space:]]+api[[:space:]].*[[:space:]](-f|-F|--field|--raw-field|--input)([=[:space:]]|$)'
     git_write='(^|[[:space:];&|(])git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+(commit|push)([[:space:]]|$)'
     if grep -Eq "$writes" <<<"$plain" || grep -Eq "$git_write" <<<"$cmd" \
        || grep -Eq "$gh_write" <<<"$cmd" || grep -Eq "$gh_api_write" <<<"$cmd" \
-       || { grep -Eq "$gh_api_fields" <<<"$cmd" && ! grep -Eq "$gh_api_get" <<<"$cmd"; }; then
+       || { grep -Eq "$gh_api_fields" <<<"$cmd" && ! grep -Eq "$gh_api_get" <<<"$cmd"; } \
+       || grep -Eq "$glab_write" <<<"$cmd" || grep -Eq "$glab_api_write" <<<"$cmd" \
+       || { grep -Eq "$glab_api_fields" <<<"$cmd" && ! grep -Eq "$gh_api_get" <<<"$cmd"; }; then
       decide deny "$reason"
     fi
   fi
@@ -141,8 +172,12 @@ if [ "$role" = "evaluator" ]; then
       *';'* | *'&'* | *'|'* | *'`'* | *'$'* | *'>'* | *'<'* | *$'\n'* | *--output*)
         decide deny "the Evaluator runs one plain read command, without chaining, substitution or redirection" ;;
     esac
-    allowed=("gh run list" "gh run view" "gh pr checks" "gh pr view" "gh pr diff"
-             "git log" "git show" "git diff" "git rev-parse")
+    # git reads for every forge; forge reads only for a forge this plugin knows.
+    # Other forges add their read commands with evaluator.extra_allowed_commands.
+    allowed=("git log" "git show" "git diff" "git rev-parse")
+    if [ "$(forge)" = "github" ]; then
+      allowed+=("gh run list" "gh run view" "gh pr checks" "gh pr view" "gh pr diff")
+    fi
     while IFS= read -r extra; do [ -n "$extra" ] && allowed+=("$extra"); done < <(profile_list '.evaluator.extra_allowed_commands')
     for prefix in "${allowed[@]}"; do
       if [ "$cmd" = "$prefix" ] || [[ "$cmd" == "$prefix "* ]]; then exit 0; fi
@@ -157,7 +192,7 @@ if [ "$role" = "generator" ]; then
     Edit | Write | NotebookEdit)
       if protected_path "$file"; then decide deny "'$file' is protected; the Generator cannot change it (rule 2)"; fi ;;
     Bash)
-      paths='(^|[[:space:]"'"'"'=/])(criteria|tests|hdf|\.github|\.claude|\.devcontainer)/|CODEOWNERS'
+      paths='(^|[[:space:]"'"'"'=/])(criteria|tests|hdf|\.github|\.gitlab|\.claude|\.devcontainer)/|CODEOWNERS|\.gitlab-ci\.yml'
       if grep -Eq "$writes" <<<"$cmd" && grep -Eq "$paths" <<<"$cmd"; then
         decide deny "this command may change a protected path; the Generator cannot do that (rule 2)"
       fi ;;

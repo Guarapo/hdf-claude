@@ -23,7 +23,7 @@ rules:
   - { path: data.authorized_destinations, rule: subset_glob }
   - { path: isolation.network_allowlist, rule: subset_glob }
   - { path: evaluator.extra_allowed_commands, rule: subset }
-  - { path: github.branches.auto_deploy, rule: superset }
+  - { path: repository.branches.auto_deploy, rule: superset }
   - { path: release.irreversible_actions, rule: superset }
   # A wider distance asks for a second rating more often, so higher is stricter.
   - { path: drive.second_rating_distance, rule: min }
@@ -35,7 +35,7 @@ rules:
   - { path: finops.planning_hours.attribution, rule: fixed }
   - { path: telemetry.sink, rule: fixed }
   - { path: verdict.silence_treatment, rule: fixed }
-  - { path: github.branches.prod, rule: fixed }
+  - { path: repository.branches.prod, rule: fixed }
   - { path: workflow.states, rule: fixed }
   - { path: memory.review, rule: fixed }
 
@@ -48,6 +48,13 @@ core_floors:
 # Values fixed by HDF Core. When set, the effective profile must hold this value.
 core_values:
   - { path: drive.calibration.uncalibrated, value: keep_provisional }  # v0.10.4 §8, DEC-127
+
+# Old names that are still read: check-profile copies each into its new place
+# (when the new one is not set) and warns. The guard and the audit read both.
+aliases:
+  - { path: github.repo, use: repository.repo }
+  - { path: github.branches, use: repository.branches }
+  - { path: github.required_check, use: repository.required_check }
 
 # Keys from profiles written for HDF v0.8.2. check-profile warns when it finds them.
 renamed:
