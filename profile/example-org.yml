@@ -111,6 +111,9 @@ isolation:                      # rule 14
   environment: REQUIRED         # e.g. devcontainer per client
   network_allowlist: []
   agent_credentials: REQUIRED   # e.g. per agent and per client, separate from the developer's
+  maintainer:                   # exception to rule 19, recorded per rule 38: a person fixes HDF infrastructure
+    allowed: false              # [Propuesto] true lets a person run `hdf role use maintainer` in their own terminal
+    max_hours: 4                # longest time the maintainer role stays on before it expires
 
 memory:
   review: true                  # a person reviews memory changes

@@ -8,6 +8,19 @@ FIX="$ROOT/tests/fixtures"
 failures=0
 indent() { sed 's/^/      /'; }
 
+# Role files live in a temporary HDF_CONFIG_DIR, written as `hdf role use` does.
+HDF_CONFIG_DIR=$(mktemp -d)
+export HDF_CONFIG_DIR
+trap 'rm -rf "$HDF_CONFIG_DIR"' EXIT
+mkdir -p "$HDF_CONFIG_DIR/roles"
+# role_file NAME PROJECT EXPIRES [MODE]
+role_file() {
+  local f="$HDF_CONFIG_DIR/roles/$1.json"
+  jq -n --arg p "$2" --arg e "$3" \
+    '{role: "maintainer", project: $p, reason: "fix the CI workflow", by: "a person", expires_at: $e}' >"$f"
+  chmod "${4:-600}" "$f"
+}
+
 # guard EXPECTED ROLE TOOL KEY VALUE: KEY is command or file_path.
 # GUARD_PROJECT sets the project directory (default /work, no profile).
 # GUARD_ENV_ROLE sets HDF_AGENT_ROLE (default empty).
@@ -30,6 +43,9 @@ guard none  ""              Bash command "git push origin feature/main-menu"
 guard none  ""              Bash command "git push -u origin feature/x"
 guard deny  ""              Bash command "git push origin HEAD:refs/heads/main"
 guard none  ""              Bash command "git push origin feature/main"
+guard none  ""              Bash command "git push -u origin feature/x && gh pr create --base main --fill"
+guard deny  ""              Bash command "git commit -m x && git push origin main"
+guard none  ""              Bash command "git push origin feature/x; git log -f main"
 guard none  ""              Edit file_path "/work/criteria/seo.md"
 
 # Every session: merge and approval (rules 6 and 7).
@@ -101,6 +117,103 @@ guard deny  ""              Edit file_path "/work/src/app.go"
 guard none  ""              Bash command "cat src/app.go"
 unset GUARD_ENV_ROLE
 
+# Specialist: quoted text, here-documents and scratch paths are not writes;
+# text the shell runs still is.
+GUARD_ENV_ROLE=specialist
+guard none  ""              Bash command "docker exec m mongosh db --quiet --eval 'db.x.find().map(r => r.a)'"
+guard none  ""              Bash command "jq -r '.[] | \"\(.a) -> \(.b)\"' f.json"
+guard none  ""              Bash command "grep -E \"<loc>\" sitemap.xml"
+guard none  ""              Bash command $'python3 - <<\'EOF\'\nprint(1 > 0)\nEOF'
+guard none  ""              Bash command $'cat <<EOF\na > b\nEOF'
+guard deny  ""              Bash command $'cat <<EOF\n$(echo x > f)\nEOF'
+guard deny  ""              Bash command $'cat <<EOF > src/a.go\nx\nEOF'
+guard deny  ""              Bash command "echo \"\$(echo x > src/a.go)\""
+guard deny  ""              Bash command "bash -c 'echo x > src/a.go'"
+guard deny  ""              Bash command "docker exec app sh -c 'echo x > src/a.go'"
+guard deny  ""              Bash command "sudo bash -c 'echo x > src/a.go'"
+guard deny  ""              Bash command $'sh <<\'EOF\'\necho x > src/a.go\nEOF'
+guard deny  ""              Bash command "echo 'a' > src/a.go"
+guard none  ""              Bash command "curl -s https://example.org > /tmp/claude-501/x.json"
+guard none  ""              Bash command "jq . f.json > \"\$TMPDIR/out.json\""
+guard deny  ""              Bash command "echo x > /tmp/../work/src/a.go"
+guard deny  ""              Bash command "curl -s https://example.org > /tmp/x.json && cp /tmp/x.json src/"
+guard none  ""              Write file_path "$HOME/.claude/projects/p/memory/note.md"
+guard none  ""              Write file_path "/tmp/claude-501/scratchpad/a.txt"
+guard deny  ""              Write file_path "/tmp/../work/src/a.go"
+guard deny  ""              Write file_path "$HOME/.claude/settings.json"
+unset GUARD_ENV_ROLE
+
+# Every session: only a person switches roles.
+guard deny  ""              Write file_path "$HDF_CONFIG_DIR/roles/demo.json"
+guard deny  ""              Write file_path "$HOME/.config/hdf/roles/demo.json"
+guard deny  "hdf:generator" Bash command "cp x ~/.config/hdf/roles/demo.json"
+guard deny  ""              Bash command "python3 -c \"open('/home/a/.config/hdf/roles/demo.json','w').write('{}')\""
+guard deny  ""              Bash command "hdf role use maintainer --reason x"
+guard none  ""              Bash command "hdf role show"
+
+# Maintainer (exception to rule 19): the role file, read on every call, only in
+# a main session with no role or the specialist role.
+role_file demo "$FIX/maintainer" 2099-01-01T00:00:00Z
+role_file demo-expired "$FIX/maintainer-expired" 2000-01-01T00:00:00Z
+GUARD_PROJECT="$FIX/maintainer"
+GUARD_ENV_ROLE=specialist
+guard none  ""              Edit file_path "$FIX/maintainer/criteria/seo.md"
+guard none  ""              Write file_path "$FIX/maintainer/hdf/profile.yml"
+guard none  ""              Edit file_path "$FIX/maintainer/.github/workflows/ci.yml"
+guard none  ""              Edit file_path "$FIX/maintainer/.devcontainer/allowlist.txt"
+guard none  ""              Edit file_path "$FIX/maintainer/CODEOWNERS"
+guard none  ""              Edit file_path "$FIX/maintainer/AGENTS.md"
+guard deny  ""              Edit file_path "$FIX/maintainer/src/app.go"
+guard deny  ""              Edit file_path "$FIX/maintainer/docs/guide.md"
+guard deny  ""              Edit file_path "$FIX/maintainer/criteria/../src/app.go"
+guard deny  ""              Write file_path "$FIX/maintainer/.hdf/role.json"
+guard deny  ""              Bash command "git checkout -b fix/ci"
+guard none  ""              Bash command "git switch -c fix/ci"
+guard none  ""              Bash command "git push -u origin fix/ci"
+guard none  ""              Bash command "gh pr create --base development --fill"
+guard none  ""              Bash command "git rm criteria/old.md"
+guard deny  ""              Bash command "git rm src/app.go"
+guard deny  ""              Bash command "git push origin development"
+guard deny  ""              Bash command "git push origin HEAD:qa/client"
+guard deny  ""              Bash command "git push origin main"
+guard deny  ""              Bash command "git push -f origin fix/ci"
+guard deny  ""              Bash command "gh pr merge 5 --auto --admin"
+guard deny  ""              Bash command "gh pr merge 5"
+guard deny  ""              Bash command "gh pr review 5 --approve"
+guard deny  ""              Bash command "echo x > src/app.go"
+guard deny  ""              Bash command "hdf role use maintainer --reason more --for 4h"
+guard none  ""              Bash command "hdf role clear"
+unset GUARD_ENV_ROLE
+guard deny  "hdf:generator" Edit file_path "$FIX/maintainer/criteria/seo.md"
+GUARD_ENV_ROLE=generator
+guard deny  ""              Edit file_path "$FIX/maintainer/criteria/seo.md"
+unset GUARD_ENV_ROLE
+GUARD_PROJECT="$FIX/maintainer-expired"
+GUARD_ENV_ROLE=specialist
+guard deny  ""              Edit file_path "$FIX/maintainer-expired/criteria/seo.md"
+guard deny  ""              Bash command "git commit -m x"
+unset GUARD_PROJECT
+# A role file that others can read, or for another checkout, does not count.
+GUARD_PROJECT="$FIX/maintainer"
+role_file demo "$FIX/maintainer" 2099-01-01T00:00:00Z 644
+guard deny  ""              Edit file_path "$FIX/maintainer/criteria/seo.md"
+role_file demo "/elsewhere/maintainer" 2099-01-01T00:00:00Z
+guard deny  ""              Edit file_path "$FIX/maintainer/criteria/seo.md"
+unset GUARD_PROJECT
+# A commit takes only HDF paths: the guard reads the tree's changes.
+repo=$(mktemp -d)
+cp -R "$FIX/maintainer/hdf" "$repo/"
+git -C "$repo" init -q && git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@t commit -qm init
+role_file demo "$repo" 2099-01-01T00:00:00Z
+GUARD_PROJECT="$repo"
+mkdir -p "$repo/criteria" && echo x >"$repo/criteria/seo.md"
+guard none  ""              Bash command "git add -A && git commit -m 'criteria'"
+mkdir -p "$repo/src" && echo x >"$repo/src/app.go"
+guard deny  ""              Bash command "git add -A && git commit -m 'criteria'"
+guard deny  ""              Bash command "echo x > \$TMPDIR/$(basename "$repo")/src/app.go"
+unset GUARD_ENV_ROLE GUARD_PROJECT
+rm -rf "$repo"
+
 # Evaluator.
 guard deny  "hdf:evaluator" Edit file_path "/work/src/app.go"
 guard deny  "hdf:evaluator" Write file_path "/work/notes.md"
@@ -153,6 +266,8 @@ profile looser    1 "verification.retries_max"
 profile looser    1 "data.authorized_destinations"
 profile looser    1 "finops.debit_event"
 profile exception 0
+profile maintainer-looser 1 "isolation.maintainer.allowed: project true"
+profile maintainer-looser 1 "isolation.maintainer.max_hours: project 8"
 profile looser    1 "repository.branches.auto_deploy"
 profile looser    1 "drive.second_rating_distance: project 0.1"
 profile looser    1 "drive.calibration.max_extension"
