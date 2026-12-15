@@ -6,6 +6,13 @@
 # devcontainer, or the specialist's own session). With no role, only the rules
 # for every session apply.
 #
+# Maintainer: in a main session with no role or the specialist role, the file
+# .hdf/role.json in the project ({role, reason, by, expires_at}) switches on the
+# maintainer exception to rule 19 until expires_at; it is read on every call. An
+# expired or invalid file leaves the role as it was. Only a person writes that
+# file, with `hdf role use` in their own terminal: no role may write it or run
+# `hdf role use` here.
+#
 # Rule numbers refer to core/RULES.md.
 #
 # This hook lowers the chance of mistakes. It is not a security boundary: branch
@@ -24,17 +31,25 @@ project="${CLAUDE_PROJECT_DIR:-$(field .cwd)}"
 role="${agent##*:}"
 [ -z "$role" ] && role="${HDF_AGENT_ROLE:-}"
 
+role_file="$project/.hdf/role.json"
+if [ -z "$agent" ] && { [ -z "$role" ] || [ "$role" = "specialist" ]; } && [ -f "$role_file" ] \
+   && jq -e '.role == "maintainer" and ((.reason // "") | length > 0)
+             and ((.expires_at // "") | fromdateiso8601) > now' "$role_file" >/dev/null 2>&1; then
+  role="maintainer"
+fi
+
 decide() { # decide DECISION REASON
   jq -n --arg d "$1" --arg r "HDF: $2" \
     '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: $d, permissionDecisionReason: $r}}'
   exit 0
 }
 
-# profile_list KEY prints a list from the project and org profiles, one item per line.
+# profile_list KEY prints a list (or a single value) from the project and org
+# profiles, one item per line.
 profile_list() {
   command -v yq >/dev/null || return 0
   for f in "$project/hdf/org-profile.yml" "$project/hdf/profile.yml"; do
-    [ -f "$f" ] && yq -r "$1 // [] | .[]" "$f" 2>/dev/null
+    [ -f "$f" ] && yq -r "($1 // []) | ((select(tag == \"!!seq\") | .[]), select(tag == \"!!str\"))" "$f" 2>/dev/null
   done
   return 0
 }
@@ -64,6 +79,48 @@ forge() {
 
 ere_escape() { printf '%s\n' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'; }
 
+# rel_path PATH prints PATH relative to the project, or fails for a path with a
+# ".." part (it could leave the folder it names).
+rel_path() {
+  case "/$1/" in */../*) return 1 ;; esac
+  local p="${1#"$project"/}"
+  printf '%s\n' "${p#./}"
+}
+
+# maintainer_path PATH: HDF infrastructure the maintainer may write.
+maintainer_path() {
+  local p
+  p=$(rel_path "$1") || return 1
+  case "$p" in
+    /*) return 1 ;;
+    criteria/* | tests/* | hdf/* | .github/* | .gitlab/* | .gitlab-ci.yml | .devcontainer/* | CODEOWNERS) return 0 ;;
+    */*) return 1 ;;
+    *.md) return 0 ;;
+  esac
+  return 1
+}
+
+# scratch_path PATH: outside the project, in Claude's memory or a temporary
+# folder (the session scratchpad is under /tmp or $TMPDIR).
+scratch_path() {
+  case "/$1/" in */../*) return 1 ;; esac
+  case "$1" in "$project" | "$project"/*) return 1 ;; esac
+  case "$1" in
+    "$HOME"/.claude/projects/*/memory/*) return 0 ;;
+    /tmp/* | /private/tmp/*) return 0 ;;
+  esac
+  if [ -n "${TMPDIR:-}" ]; then
+    case "$1" in "${TMPDIR%/}"/* | /private"${TMPDIR%/}"/*) return 0 ;; esac
+  fi
+  return 1
+}
+
+# role_file_path PATH: the maintainer switch, written only by `hdf role use`.
+role_file_path() {
+  case "$1" in "$role_file" | .hdf/role.json | ./.hdf/role.json) return 0 ;; esac
+  return 1
+}
+
 protected_path() { # protected_path PATH
   local p="${1#"$project"/}"
   p="${p#./}"
@@ -80,19 +137,106 @@ cli_segments() {
 }
 gh_segments() { cli_segments gh "$1"; }
 
+# shell_text prints the command with the text the shell does not run taken
+# out: single-quoted strings, double-quoted strings without $( or a backtick,
+# and here-document bodies (unquoted ones keep lines with $( or a backtick).
+# A command that runs text as shell (sh -c, bash, eval, source, ssh, su -c) is
+# printed whole, since there quoted text is code. exec, env, xargs and sudo run a
+# command, not text: with a shell after them, the shell's name matches.
+shell_text() {
+  if grep -Eq '(^|[[:space:];&|(])(sh|bash|zsh|dash|ksh|fish|eval|source|\.|ssh|su)([[:space:]]|$)' <<<"$cmd"; then
+    printf '%s\n' "$cmd"
+    return
+  fi
+  awk '
+    BEGIN { st = "n"; hd = "" }
+    {
+      line = $0
+      if (hd != "") {
+        t = line
+        if (hdash) sub(/^\t+/, "", t)
+        if (t == hd) { hd = ""; print ""; next }
+        if (keep && (index(line, "$(") || index(line, "`"))) print line; else print ""
+        next
+      }
+      out = ""; n = length(line); i = 1
+      while (i <= n) {
+        c = substr(line, i, 1)
+        if (st == "s") { if (c == "\047") { st = "n"; out = out "\047\047" }; i++; continue }
+        if (st == "d") {
+          if (c == "\\") { buf = buf substr(line, i, 2); i += 2; continue }
+          if (c == "\"") {
+            st = "n"
+            if (index(buf, "$(") || index(buf, "`")) out = out "\"" buf "\""; else out = out "\"\""
+            i++; continue
+          }
+          buf = buf c; i++; continue
+        }
+        if (c == "\\") { out = out substr(line, i, 2); i += 2; continue }
+        if (c == "\047") { st = "s"; i++; continue }
+        if (c == "\"") { st = "d"; buf = ""; i++; continue }
+        if (substr(line, i, 2) == "<<" && substr(line, i, 3) != "<<<") {
+          j = i + 2; dash = 0
+          if (substr(line, j, 1) == "-") { dash = 1; j++ }
+          while (substr(line, j, 1) ~ /[ \t]/) j++
+          q = substr(line, j, 1); word = ""; quoted = 0
+          if (q == "\047" || q == "\"") {
+            quoted = 1; j++
+            k = index(substr(line, j), q)
+            if (k == 0) { out = out substr(line, i); i = n + 1; continue }
+            word = substr(line, j, k - 1); j += k
+          } else {
+            while (j <= n && substr(line, j, 1) ~ /[A-Za-z0-9_]/) { word = word substr(line, j, 1); j++ }
+          }
+          if (word != "") { hd = word; hdash = dash; keep = !quoted }
+          out = out "<<"
+          i = j; continue
+        }
+        out = out c; i++
+      }
+      if (st == "d") buf = buf "\n"
+      print out
+    }
+    END { if (st == "d" && (index(buf, "$(") || index(buf, "`"))) print "\"" buf }
+  ' <<<"$cmd"
+}
+
+# plain_writes prints the shell text without redirections that write nothing
+# or write to a scratch path (see scratch_path).
+plain_writes() {
+  local text
+  text=$(shell_text | sed -E 's/[0-9]*>&[0-9-]//g; s/[0-9]*>>?[[:space:]]*\/dev\/null//g')
+  case "$project" in /tmp | /tmp/* | /private/tmp | /private/tmp/*) printf '%s\n' "$text"; return ;; esac
+  case "$text" in *..*) printf '%s\n' "$text"; return ;; esac
+  # shellcheck disable=SC2016 # $TMPDIR is matched as text in the command
+  local tmp_re='/tmp/|/private/tmp/|\$TMPDIR/|\$\{TMPDIR\}/'
+  if [ -n "${TMPDIR:-}" ]; then tmp_re="$tmp_re|$(ere_escape "${TMPDIR%/}")/"; fi
+  sed -E "s#[0-9]*>>?[[:space:]]*\"?($tmp_re)[^[:space:];&|\"]*\"?##g" <<<"$text"
+}
+
 # Shell writes, reused by the Generator (protected paths) and the specialist (any path).
 writes='(>|[[:space:]]tee[[:space:]]|sed[[:space:]]+-i|(^|[[:space:];&|])(cp|mv|rm|truncate|chmod|ln|install)[[:space:]]|git[[:space:]]+(rm|mv|checkout|restore)[[:space:]])'
 
 # --- Rules for every session -------------------------------------------------
+case "$tool" in
+  Edit | Write | NotebookEdit)
+    if role_file_path "$file"; then
+      decide deny "only a person switches roles, with 'hdf role use' in their own terminal; no session writes .hdf/role.json (rule 19)"
+    fi ;;
+esac
 if [ "$tool" = "Bash" ]; then
+  if grep -Eq '(^|[[:space:];&|(])hdf[[:space:]]+role[[:space:]]+use([[:space:]]|$)' <<<"$cmd" \
+     || { grep -Eq 'role\.json' <<<"$cmd" && grep -Eq "$writes" <<<"$cmd"; }; then
+    decide deny "only a person switches roles, with 'hdf role use' in their own terminal; no session writes .hdf/role.json (rule 19)"
+  fi
   git_push='(^|[[:space:];&|(])git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+push'
-  if grep -Eq "${git_push}.*[[:space:]](--force|-f|--force-with-lease)([=[:space:]]|$)" <<<"$cmd"; then
+  if grep -Eq "${git_push}[^;&|]*[[:space:]](--force|-f|--force-with-lease)([=[:space:]]|$)" <<<"$cmd"; then
     decide deny "force push is not allowed (rule 5)"
   fi
   prod=$(prod_branch)
   while IFS= read -r b; do
     [ -z "$b" ] && continue
-    if grep -Eq "${git_push}([[:space:]].*)?([[:space:]:+]|refs/heads/)$(ere_escape "$b")([[:space:]]|$)" <<<"$cmd"; then
+    if grep -Eq "${git_push}([[:space:]][^;&|]*)?([[:space:]:+]|refs/heads/)$(ere_escape "$b")([[:space:];&|]|$)" <<<"$cmd"; then
       if [ "$b" = "$prod" ]; then
         decide deny "push to the production branch '$b' is not allowed (rules 4 and 5)"
       fi
@@ -138,11 +282,14 @@ fi
 if [ "$role" = "specialist" ]; then
   reason="the specialist's session is read-only for code and infrastructure; writes go through agents in the isolated environment (rule 19, DEC-104)"
   case "$tool" in
-    Edit | Write | NotebookEdit) decide deny "$reason" ;;
+    Edit | Write | NotebookEdit)
+      if scratch_path "$file"; then exit 0; fi
+      decide deny "$reason" ;;
   esac
   if [ "$tool" = "Bash" ]; then
-    # Redirections that write nothing do not count as writes.
-    plain=$(sed -E 's/[0-9]*>&[0-9-]//g; s/[0-9]*>[[:space:]]*\/dev\/null//g' <<<"$cmd")
+    # Quoted text, redirections that write nothing and redirections to a
+    # scratch path do not count as writes.
+    plain=$(plain_writes)
     gh_write='(^|[[:space:];&|(])gh[[:space:]]+(pr[[:space:]]+(create|merge)|workflow[[:space:]]+run)([[:space:]]|$)'
     gh_api_write='(^|[[:space:];&|(])gh[[:space:]]+api[[:space:]].*(-X|--method)[=[:space:]]*(POST|PUT|PATCH|DELETE)'
     gh_api_fields='(^|[[:space:];&|(])gh[[:space:]]+api[[:space:]].*[[:space:]](-f|-F|--field|--raw-field|--input)([=[:space:]]|$)'
@@ -156,6 +303,71 @@ if [ "$role" = "specialist" ]; then
        || { grep -Eq "$gh_api_fields" <<<"$cmd" && ! grep -Eq "$gh_api_get" <<<"$cmd"; } \
        || grep -Eq "$glab_write" <<<"$cmd" || grep -Eq "$glab_api_write" <<<"$cmd" \
        || { grep -Eq "$glab_api_fields" <<<"$cmd" && ! grep -Eq "$gh_api_get" <<<"$cmd"; }; then
+      decide deny "$reason"
+    fi
+  fi
+fi
+
+# --- Maintainer: HDF infrastructure only (exception to rule 19, rule 38) ----------
+# A person switched it on with `hdf role use maintainer`, with a reason and an
+# expiry. It writes HDF paths and root *.md files, commits, pushes and opens
+# pull requests on work branches; never application code. The rules for every
+# session still apply: no merge without --auto, no --admin, no approval, no
+# force push.
+if [ "$role" = "maintainer" ]; then
+  reason="the maintainer exception covers HDF infrastructure only (criteria/, tests/, hdf/, .github/, .gitlab/, .devcontainer/, CODEOWNERS, root *.md), never application code (rule 19)"
+  case "$tool" in
+    Edit | Write | NotebookEdit)
+      if maintainer_path "$file" || scratch_path "$file"; then exit 0; fi
+      decide deny "$reason" ;;
+  esac
+  if [ "$tool" = "Bash" ]; then
+    # Pushes to a QA branch: explicit in the command, or the current branch.
+    push_re='(^|[[:space:];&|(])git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+push([[:space:]][^;&|]*)?'
+    while IFS= read -r seg; do
+      [ -z "$seg" ] && continue
+      args=$(sed -E 's/.*[[:space:]]push//' <<<"$seg")
+      refs=()
+      read -ra words <<<"$args"
+      for w in ${words[@]+"${words[@]}"}; do case "$w" in -*) ;; *) refs+=("$w") ;; esac; done
+      targets=()
+      if [ "${#refs[@]}" -le 1 ]; then
+        targets+=("$(git -C "$project" rev-parse --abbrev-ref HEAD 2>/dev/null || true)")
+      else
+        for r in "${refs[@]:1}"; do r="${r#+}"; r="${r##*:}"; targets+=("${r#refs/heads/}"); done
+      fi
+      for t in ${targets[@]+"${targets[@]}"}; do
+        [ -z "$t" ] && continue
+        while IFS= read -r b; do
+          [ -z "$b" ] && continue
+          # shellcheck disable=SC2053 # profile branches may be glob patterns
+          if [[ "$t" == $b ]]; then
+            decide deny "the maintainer pushes to work branches, not to the QA branch '$t' (rules 4 and 19)"
+          fi
+        done < <(printf '%s\n' "$(prod_branch)"; profile_list '.repository.branches.auto_deploy'; profile_list '.repository.branches.qa')
+      done
+    done < <(grep -Eo "$push_re" <<<"$cmd" || true)
+
+    # git rm / git mv only on HDF paths.
+    while IFS= read -r seg; do
+      [ -z "$seg" ] && continue
+      read -ra words <<<"$(sed -E 's/.*git[[:space:]]+(rm|mv)//' <<<"$seg")"
+      for w in ${words[@]+"${words[@]}"}; do
+        case "$w" in -*) continue ;; esac
+        maintainer_path "$w" || decide deny "$reason"
+      done
+    done < <(grep -Eo '(^|[[:space:];&|(])git[[:space:]]+(rm|mv)[[:space:]][^;&|)]*' <<<"$cmd" || true)
+
+    plain=$(plain_writes | sed -E 's/(^|[[:space:];&|(])git[[:space:]]+(rm|mv)[[:space:]][^;&|)]*/\1/g')
+    gh_write='(^|[[:space:];&|(])gh[[:space:]]+(workflow[[:space:]]+run)([[:space:]]|$)'
+    gh_api_write='(^|[[:space:];&|(])gh[[:space:]]+api[[:space:]].*(-X|--method)[=[:space:]]*(POST|PUT|PATCH|DELETE)'
+    glab_write='(^|[[:space:];&|(])glab[[:space:]]+(ci[[:space:]]+(run|retry|trigger))([[:space:]]|$)'
+    glab_api_write='(^|[[:space:];&|(])glab[[:space:]]+api[[:space:]].*(-X|--method)[=[:space:]]*(POST|PUT|PATCH|DELETE)'
+    if grep -Eq "$writes" <<<"$plain"; then
+      decide deny "$reason; edit HDF files with the Edit and Write tools, which the guard checks by path"
+    fi
+    if grep -Eq "$gh_write" <<<"$cmd" || grep -Eq "$gh_api_write" <<<"$cmd" \
+       || grep -Eq "$glab_write" <<<"$cmd" || grep -Eq "$glab_api_write" <<<"$cmd"; then
       decide deny "$reason"
     fi
   fi

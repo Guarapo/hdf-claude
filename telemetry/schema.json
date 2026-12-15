@@ -9,6 +9,7 @@
   "properties": {
     "task_id": { "type": "string" },
     "previous_task_id": { "description": "Set when a client verdict rejection created this task (rule 24).", "type": ["string", "null"] },
+    "internal_task": { "description": "true on the event that enters ready when the specialist marks the task internal: development with no client. It goes from delivery to closure with no verdict and does not count in client acceptance metrics.", "type": ["boolean", "null"] },
     "project_id": { "type": "string" },
     "cycle": { "type": "integer", "minimum": 1 },
     "event_type": {

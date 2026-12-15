@@ -22,6 +22,8 @@ rules:
   - { path: data.classification_default, rule: order, order: [public, internal, confidential, sensitive] }
   - { path: data.authorized_destinations, rule: subset_glob }
   - { path: isolation.network_allowlist, rule: subset_glob }
+  - { path: isolation.maintainer.allowed, rule: order, order: [true, false] }
+  - { path: isolation.maintainer.max_hours, rule: max }
   - { path: evaluator.extra_allowed_commands, rule: subset }
   - { path: repository.branches.auto_deploy, rule: superset }
   - { path: release.irreversible_actions, rule: superset }
