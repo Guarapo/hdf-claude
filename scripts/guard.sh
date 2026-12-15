@@ -6,11 +6,14 @@
 # devcontainer, or the specialist's own session). With no role, only the rules
 # for every session apply.
 #
-# Maintainer: in a main session with no role or the specialist role, the file
-# .hdf/role.json in the project ({role, reason, by, expires_at}) switches on the
-# maintainer exception to rule 19 until expires_at; it is read on every call. An
-# expired or invalid file leaves the role as it was. Only a person writes that
-# file, with `hdf role use` in their own terminal: no role may write it or run
+# Maintainer: in a main session with no role or the specialist role, the role
+# file switches on the maintainer exception to rule 19 until expires_at; it is
+# read on every call. The file is ${HDF_CONFIG_DIR:-~/.config/hdf}/roles/<meta.name>.json
+# ({role, project, reason, by, expires_at}): outside the project and outside
+# every folder the agent container mounts. It counts only when it is a regular
+# file of the current user with mode 600 and its project is this checkout. An
+# expired or invalid file leaves the role as it was. Only a person writes it,
+# with `hdf role use` in their own terminal: no session may write it or run
 # `hdf role use` here.
 #
 # Rule numbers refer to core/RULES.md.
@@ -31,9 +34,16 @@ project="${CLAUDE_PROJECT_DIR:-$(field .cwd)}"
 role="${agent##*:}"
 [ -z "$role" ] && role="${HDF_AGENT_ROLE:-}"
 
-role_file="$project/.hdf/role.json"
-if [ -z "$agent" ] && { [ -z "$role" ] || [ "$role" = "specialist" ]; } && [ -f "$role_file" ] \
-   && jq -e '.role == "maintainer" and ((.reason // "") | length > 0)
+roles_dir="${HDF_CONFIG_DIR:-$HOME/.config/hdf}/roles"
+role_file=""
+if command -v yq >/dev/null && [ -f "$project/hdf/profile.yml" ]; then
+  name=$(yq -r '.meta.name // ""' "$project/hdf/profile.yml" 2>/dev/null || true)
+  if [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]]; then role_file="$roles_dir/$name.json"; fi
+fi
+if [ -z "$agent" ] && { [ -z "$role" ] || [ "$role" = "specialist" ]; } \
+   && [ -n "$role_file" ] && [ -f "$role_file" ] && [ ! -L "$role_file" ] && [ -O "$role_file" ] \
+   && [ -n "$(find "$role_file" -prune -perm 600 2>/dev/null)" ] \
+   && jq -e --arg p "$project" '.role == "maintainer" and .project == $p and ((.reason // "") | length > 0)
              and ((.expires_at // "") | fromdateiso8601) > now' "$role_file" >/dev/null 2>&1; then
   role="maintainer"
 fi
@@ -115,9 +125,9 @@ scratch_path() {
   return 1
 }
 
-# role_file_path PATH: the maintainer switch, written only by `hdf role use`.
+# role_file_path PATH: the role files, written only by `hdf role use`.
 role_file_path() {
-  case "$1" in "$role_file" | .hdf/role.json | ./.hdf/role.json) return 0 ;; esac
+  case "$1" in "$roles_dir"/* | */.config/hdf/roles/*) return 0 ;; esac
   return 1
 }
 
@@ -206,7 +216,11 @@ shell_text() {
 plain_writes() {
   local text
   text=$(shell_text | sed -E 's/[0-9]*>&[0-9-]//g; s/[0-9]*>>?[[:space:]]*\/dev\/null//g')
+  # A project inside a temporary folder: a redirection there may write it.
   case "$project" in /tmp | /tmp/* | /private/tmp | /private/tmp/*) printf '%s\n' "$text"; return ;; esac
+  if [ -n "${TMPDIR:-}" ]; then
+    case "$project" in "${TMPDIR%/}" | "${TMPDIR%/}"/* | /private"${TMPDIR%/}"/*) printf '%s\n' "$text"; return ;; esac
+  fi
   case "$text" in *..*) printf '%s\n' "$text"; return ;; esac
   # shellcheck disable=SC2016 # $TMPDIR is matched as text in the command
   local tmp_re='/tmp/|/private/tmp/|\$TMPDIR/|\$\{TMPDIR\}/'
@@ -221,13 +235,13 @@ writes='(>|[[:space:]]tee[[:space:]]|sed[[:space:]]+-i|(^|[[:space:];&|])(cp|mv|
 case "$tool" in
   Edit | Write | NotebookEdit)
     if role_file_path "$file"; then
-      decide deny "only a person switches roles, with 'hdf role use' in their own terminal; no session writes .hdf/role.json (rule 19)"
+      decide deny "only a person switches roles, with 'hdf role use' in their own terminal; no session writes a role file (rule 19)"
     fi ;;
 esac
 if [ "$tool" = "Bash" ]; then
   if grep -Eq '(^|[[:space:];&|(])hdf[[:space:]]+role[[:space:]]+use([[:space:]]|$)' <<<"$cmd" \
-     || { grep -Eq 'role\.json' <<<"$cmd" && grep -Eq "$writes" <<<"$cmd"; }; then
-    decide deny "only a person switches roles, with 'hdf role use' in their own terminal; no session writes .hdf/role.json (rule 19)"
+     || grep -Eq 'hdf/roles(/|[[:space:]"'"'"']|$)' <<<"$cmd"; then
+    decide deny "only a person switches roles, with 'hdf role use' in their own terminal; no session writes a role file (rule 19)"
   fi
   git_push='(^|[[:space:];&|(])git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+push'
   if grep -Eq "${git_push}[^;&|]*[[:space:]](--force|-f|--force-with-lease)([=[:space:]]|$)" <<<"$cmd"; then
@@ -358,13 +372,27 @@ if [ "$role" = "maintainer" ]; then
       done
     done < <(grep -Eo '(^|[[:space:];&|(])git[[:space:]]+(rm|mv)[[:space:]][^;&|)]*' <<<"$cmd" || true)
 
+    # A commit takes only HDF paths: every change in the tree must be one.
+    if grep -Eq '(^|[[:space:];&|(])git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+commit([[:space:]]|$)' <<<"$cmd"; then
+      prefix=$(git -C "$project" rev-parse --show-prefix 2>/dev/null || true)
+      while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        # Paths are relative to the repository root; the project may be a subfolder.
+        f="${line:3}"; f="${f##* -> }"; f="${f#\"}"; f="${f%\"}"
+        case "$f" in "$prefix"*) f="${f#"$prefix"}" ;; *) f="/$f" ;; esac
+        if ! maintainer_path "$f"; then
+          decide deny "the tree has a change outside HDF infrastructure ($f): the maintainer commits only HDF paths and root *.md (rule 19)"
+        fi
+      done < <(git -C "$project" status --porcelain --untracked-files=all 2>/dev/null || true)
+    fi
+
     plain=$(plain_writes | sed -E 's/(^|[[:space:];&|(])git[[:space:]]+(rm|mv)[[:space:]][^;&|)]*/\1/g')
     gh_write='(^|[[:space:];&|(])gh[[:space:]]+(workflow[[:space:]]+run)([[:space:]]|$)'
     gh_api_write='(^|[[:space:];&|(])gh[[:space:]]+api[[:space:]].*(-X|--method)[=[:space:]]*(POST|PUT|PATCH|DELETE)'
     glab_write='(^|[[:space:];&|(])glab[[:space:]]+(ci[[:space:]]+(run|retry|trigger))([[:space:]]|$)'
     glab_api_write='(^|[[:space:];&|(])glab[[:space:]]+api[[:space:]].*(-X|--method)[=[:space:]]*(POST|PUT|PATCH|DELETE)'
     if grep -Eq "$writes" <<<"$plain"; then
-      decide deny "$reason; edit HDF files with the Edit and Write tools, which the guard checks by path"
+      decide deny "$reason; edit HDF files with the Edit and Write tools, which the guard checks by path, and change branches with git switch"
     fi
     if grep -Eq "$gh_write" <<<"$cmd" || grep -Eq "$gh_api_write" <<<"$cmd" \
        || grep -Eq "$glab_write" <<<"$cmd" || grep -Eq "$glab_api_write" <<<"$cmd"; then

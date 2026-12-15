@@ -8,6 +8,19 @@ FIX="$ROOT/tests/fixtures"
 failures=0
 indent() { sed 's/^/      /'; }
 
+# Role files live in a temporary HDF_CONFIG_DIR, written as `hdf role use` does.
+HDF_CONFIG_DIR=$(mktemp -d)
+export HDF_CONFIG_DIR
+trap 'rm -rf "$HDF_CONFIG_DIR"' EXIT
+mkdir -p "$HDF_CONFIG_DIR/roles"
+# role_file NAME PROJECT EXPIRES [MODE]
+role_file() {
+  local f="$HDF_CONFIG_DIR/roles/$1.json"
+  jq -n --arg p "$2" --arg e "$3" \
+    '{role: "maintainer", project: $p, reason: "fix the CI workflow", by: "a person", expires_at: $e}' >"$f"
+  chmod "${4:-600}" "$f"
+}
+
 # guard EXPECTED ROLE TOOL KEY VALUE: KEY is command or file_path.
 # GUARD_PROJECT sets the project directory (default /work, no profile).
 # GUARD_ENV_ROLE sets HDF_AGENT_ROLE (default empty).
@@ -131,13 +144,17 @@ guard deny  ""              Write file_path "$HOME/.claude/settings.json"
 unset GUARD_ENV_ROLE
 
 # Every session: only a person switches roles.
-guard deny  ""              Write file_path "/work/.hdf/role.json"
-guard deny  "hdf:generator" Bash command "echo '{}' > .hdf/role.json"
+guard deny  ""              Write file_path "$HDF_CONFIG_DIR/roles/demo.json"
+guard deny  ""              Write file_path "$HOME/.config/hdf/roles/demo.json"
+guard deny  "hdf:generator" Bash command "cp x ~/.config/hdf/roles/demo.json"
+guard deny  ""              Bash command "python3 -c \"open('/home/a/.config/hdf/roles/demo.json','w').write('{}')\""
 guard deny  ""              Bash command "hdf role use maintainer --reason x"
 guard none  ""              Bash command "hdf role show"
 
-# Maintainer (exception to rule 19): .hdf/role.json in the project, read on
-# every call, only in a main session with no role or the specialist role.
+# Maintainer (exception to rule 19): the role file, read on every call, only in
+# a main session with no role or the specialist role.
+role_file demo "$FIX/maintainer" 2099-01-01T00:00:00Z
+role_file demo-expired "$FIX/maintainer-expired" 2000-01-01T00:00:00Z
 GUARD_PROJECT="$FIX/maintainer"
 GUARD_ENV_ROLE=specialist
 guard none  ""              Edit file_path "$FIX/maintainer/criteria/seo.md"
@@ -150,7 +167,8 @@ guard deny  ""              Edit file_path "$FIX/maintainer/src/app.go"
 guard deny  ""              Edit file_path "$FIX/maintainer/docs/guide.md"
 guard deny  ""              Edit file_path "$FIX/maintainer/criteria/../src/app.go"
 guard deny  ""              Write file_path "$FIX/maintainer/.hdf/role.json"
-guard none  ""              Bash command "git commit -m 'fix the CI workflow'"
+guard deny  ""              Bash command "git checkout -b fix/ci"
+guard none  ""              Bash command "git switch -c fix/ci"
 guard none  ""              Bash command "git push -u origin fix/ci"
 guard none  ""              Bash command "gh pr create --base development --fill"
 guard none  ""              Bash command "git rm criteria/old.md"
@@ -174,7 +192,27 @@ GUARD_PROJECT="$FIX/maintainer-expired"
 GUARD_ENV_ROLE=specialist
 guard deny  ""              Edit file_path "$FIX/maintainer-expired/criteria/seo.md"
 guard deny  ""              Bash command "git commit -m x"
+unset GUARD_PROJECT
+# A role file that others can read, or for another checkout, does not count.
+GUARD_PROJECT="$FIX/maintainer"
+role_file demo "$FIX/maintainer" 2099-01-01T00:00:00Z 644
+guard deny  ""              Edit file_path "$FIX/maintainer/criteria/seo.md"
+role_file demo "/elsewhere/maintainer" 2099-01-01T00:00:00Z
+guard deny  ""              Edit file_path "$FIX/maintainer/criteria/seo.md"
+unset GUARD_PROJECT
+# A commit takes only HDF paths: the guard reads the tree's changes.
+repo=$(mktemp -d)
+cp -R "$FIX/maintainer/hdf" "$repo/"
+git -C "$repo" init -q && git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@t commit -qm init
+role_file demo "$repo" 2099-01-01T00:00:00Z
+GUARD_PROJECT="$repo"
+mkdir -p "$repo/criteria" && echo x >"$repo/criteria/seo.md"
+guard none  ""              Bash command "git add -A && git commit -m 'criteria'"
+mkdir -p "$repo/src" && echo x >"$repo/src/app.go"
+guard deny  ""              Bash command "git add -A && git commit -m 'criteria'"
+guard deny  ""              Bash command "echo x > \$TMPDIR/$(basename "$repo")/src/app.go"
 unset GUARD_ENV_ROLE GUARD_PROJECT
+rm -rf "$repo"
 
 # Evaluator.
 guard deny  "hdf:evaluator" Edit file_path "/work/src/app.go"
