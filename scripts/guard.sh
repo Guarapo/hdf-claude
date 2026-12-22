@@ -185,12 +185,41 @@ protected_path() { # protected_path PATH
   return 1
 }
 
-# cli_segments CLI SUBCOMMAND_RE prints each `CLI <subcommand>` invocation in
-# the command, up to the next separator, one per line.
-cli_segments() {
-  grep -Eo "(^|[[:space:];&|(])$1[[:space:]]+$2([[:space:]][^;&|)]*)?" <<<"$cmd" || true
+# commands: the git, gh, glab and file commands in the Bash command, one per
+# line in a common form, and the branches it pushes to. See commands.awk.
+commands=""
+if [ "$tool" = "Bash" ]; then
+  cwd=$(field .cwd)
+  commands=$(LC_ALL=C awk -v dir="${cwd:-$project}" -f "$(dirname "${BASH_SOURCE[0]}")/commands.awk" <<<"$cmd") \
+    || decide deny "the guard cannot read this command: split it into simpler commands"
+fi
+# runs REGEX: one of the commands matches (each one starts its line).
+runs() { grep -Eq "$1" <<<"$commands"; }
+
+# pushed_branches prints each branch the command pushes to.
+pushed_branches() {
+  local line at name from
+  while IFS= read -r line; do
+    case "$line" in
+      "@push "*) echo "${line#@push }" ;;
+      "@push-current "*)
+        line="${line#@push-current }"; at="${line%%$'\t'*}"; name="${line#*$'\t'}"
+        from="${name#*$'\t'}"; name="${name%%$'\t'*}"
+        # A switch in another repository says nothing about this one.
+        if [ -n "$name" ] && [ "$from" != "$at" ] \
+           && [ "$(git -C "$from" rev-parse --show-toplevel 2>/dev/null)" != "$(git -C "$at" rev-parse --show-toplevel 2>/dev/null)" ]; then
+          name=""
+        fi
+        case "$name" in
+          "?"*)
+            name="${name#?}"
+            if [ -e "$at/$name" ] && ! git -C "$at" show-ref --verify --quiet "refs/heads/$name" 2>/dev/null; then name=""; fi ;;
+        esac
+        if [ -n "$name" ]; then echo "$name"
+        elif [ -n "$at" ]; then git -C "$at" symbolic-ref --quiet --short HEAD 2>/dev/null || true; fi ;;
+    esac
+  done < <(grep '^@push' <<<"$commands" | sort -u)
 }
-gh_segments() { cli_segments gh "$1"; }
 
 # shell_text prints the command with the text the shell does not run taken
 # out: single-quoted strings, double-quoted strings without $( or a backtick,
@@ -275,6 +304,8 @@ plain_writes() {
 
 # Shell writes, reused by the Generator (protected paths) and the specialist (any path).
 writes='(>|[[:space:]]tee[[:space:]]|sed[[:space:]]+-i|(^|[[:space:];&|])(cp|mv|rm|truncate|chmod|ln|install)[[:space:]]|git[[:space:]]+(rm|mv|checkout|restore)[[:space:]])'
+# The same for the lines of $commands, which have no redirections.
+command_writes='^(tee|cp|mv|rm|truncate|chmod|ln|install|git (checkout|restore)|dd .*of=|g?sed (.* )?(-[a-zA-Z]*i|--in-place))'
 
 # --- Rules for every session -------------------------------------------------
 case "$tool" in
@@ -288,52 +319,72 @@ if [ "$tool" = "Bash" ]; then
      || grep -Eq 'hdf/roles(/|[[:space:]"'"'"']|$)' <<<"$cmd"; then
     decide deny "only a person switches roles, with 'hdf role use' in their own terminal; no session writes a role file (rule 19)"
   fi
-  git_push='(^|[[:space:];&|(])git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+push'
-  if grep -Eq "${git_push}[^;&|]*[[:space:]](--force|-f|--force-with-lease)([=[:space:]]|$)" <<<"$cmd"; then
-    decide deny "force push is not allowed (rule 5)"
+  if runs '^@push-force$'; then decide deny "force push is not allowed (rule 5)"; fi
+  if runs '^@push-all$'; then
+    decide deny "a push of every branch includes the production branch: name the work branch (rules 4 and 5)"
   fi
   prod=$(prod_branch)
+  pushed=$(pushed_branches)
+  # Requests through gh api that write.
+  api_writes=$(grep -E '^gh api ' <<<"$commands" | grep -E -- ' ((-X|--method)[= ]?(POST|PUT|PATCH|DELETE)|-[fF]|--field|--raw-field|--input)' \
+    | grep -Ev -- ' (-X|--method)[= ]?GET( |$)' || true)
   while IFS= read -r b; do
     [ -z "$b" ] && continue
-    if grep -Eq "${git_push}([[:space:]][^;&|]*)?([[:space:]:+]|refs/heads/)$(ere_escape "$b")([[:space:];&|]|$)" <<<"$cmd"; then
+    if grep -Fxq -- "$b" <<<"$pushed"; then
       if [ "$b" = "$prod" ]; then
         decide deny "push to the production branch '$b' is not allowed (rules 4 and 5)"
       fi
       decide deny "push to '$b' is not allowed: it deploys automatically to production (rules 4 and 5)"
     fi
-  done < <(printf '%s\n' "$prod"; profile_list '.repository.branches.auto_deploy')
-
-  while IFS= read -r seg; do
-    [ -z "$seg" ] && continue
-    if grep -Eq '[[:space:]]--admin([[:space:]]|$)' <<<"$seg" \
-       || ! grep -Eq '[[:space:]]--(auto|disable-auto)([[:space:]]|$)' <<<"$seg"; then
-      decide deny "the protected mechanism merges after the specialist's approval outside this session; use 'gh pr merge --auto' (rule 7)"
+    b_re=$(ere_escape "$b")
+    if grep -Eq "git/refs/heads/$b_re([ ?]|$)" <<<"$api_writes" \
+       || grep -E '/contents/' <<<"$api_writes" | grep -Eq -- "( |=|-[fF])branch=(refs/heads/)?$b_re( |$)"; then
+      decide deny "a write to '$b' through the API is a direct push to it (rules 4 and 5)"
     fi
-  done < <(gh_segments 'pr[[:space:]]+merge')
-  if grep -Eq '(^|[[:space:];&|(])gh[[:space:]]+api[[:space:]].*pulls/[0-9]+/merge([[:space:]]|$)' <<<"$cmd"; then
-    decide deny "the protected mechanism merges after the specialist's approval outside this session (rule 7)"
+  done < <(printf '%s\n' "$prod"; profile_list '.repository.branches.auto_deploy')
+  if grep -E '/contents/' <<<"$api_writes" | grep -Eqv -- '( |=|-[fF])branch='; then
+    decide deny "a file written through the API without a branch goes to the default branch: name a work branch (rules 4 and 5)"
   fi
 
-  while IFS= read -r seg; do
-    [ -z "$seg" ] && continue
-    if grep -Eq '[[:space:]](--approve|-a)([=[:space:]]|$)' <<<"$seg"; then
-      decide deny "an agent never approves; the specialist approves personally in the protected control, outside the work session (rule 6)"
-    fi
-  done < <(gh_segments 'pr[[:space:]]+review')
-  if grep -Eq '(^|[[:space:];&|(])gh[[:space:]]+api[[:space:]].*pulls/[0-9]+/reviews.*event=APPROVE' <<<"$cmd"; then
-    decide deny "an agent never approves; the specialist approves personally in the protected control, outside the work session (rule 6)"
+  merges="the protected mechanism merges after the specialist's approval outside this session"
+  approves="an agent never approves; the specialist approves personally in the protected control, outside the work session (rule 6)"
+  if runs '^gh pr merge( .*)? --admin([= ]|$)' \
+     || grep -E '^gh pr merge( |$)' <<<"$commands" | grep -Eqv -- ' --(auto|disable-auto)( |$)'; then
+    decide deny "$merges; use 'gh pr merge --auto' (rule 7)"
+  fi
+  if runs '^gh api .*(pulls/[^/ ]+/merge|repos/([^/ ]+/)?[^/ ]+/merges)([ ?]|$)'; then decide deny "$merges (rule 7)"; fi
+  if runs '^gh pr review( .*)? (--approve|-[bcrF]*a[a-zA-Z]*)([= ]|$)'; then
+    decide deny "$approves"
+  fi
+  if runs '^gh api .*pulls/[^/ ]+/reviews' && runs '^gh api .*(event[^A-Za-z]*APPROVE|event=@| --input([= ]|$))'; then
+    decide deny "$approves. A review sent with --input cannot be checked: use 'gh pr review --comment'"
+  fi
+  if runs '^gh api .*/pending_deployments' && runs '^gh api .*(state[^A-Za-z]*approved|state=@| --input([= ]|$))'; then
+    decide deny "$approves"
   fi
 
   # GitLab (glab), whatever the profile's forge: a session may have glab even
   # when the profile names another forge. No auto-merge exception here: the
   # protected mechanism is configured in the forge, outside the session.
-  if [ -n "$(cli_segments glab 'mr[[:space:]]+merge')" ] \
-     || grep -Eq '(^|[[:space:];&|(])glab[[:space:]]+api[[:space:]].*merge_requests/[0-9]+/merge([[:space:]?]|$)' <<<"$cmd"; then
-    decide deny "the protected mechanism merges after the specialist's approval outside this session (rule 7)"
+  if runs '^glab mr (merge|accept)( |$)' || runs '^glab api .*merge_requests/[^/ ]+/merge([ ?]|$)'; then
+    decide deny "$merges (rule 7)"
   fi
-  if [ -n "$(cli_segments glab 'mr[[:space:]]+approve')" ] \
-     || grep -Eq '(^|[[:space:];&|(])glab[[:space:]]+api[[:space:]].*merge_requests/[0-9]+/approve([[:space:]?]|$)' <<<"$cmd"; then
-    decide deny "an agent never approves; the specialist approves personally in the protected control, outside the work session (rule 6)"
+  if runs '^glab mr approve( |$)' || runs '^glab api .*merge_requests/[^/ ]+/approve([ ?]|$)'; then
+    decide deny "$approves"
+  fi
+
+  # GraphQL: the query must be in the command, or the guard cannot read it.
+  if runs '^(gh|glab) api .*graphql'; then
+    if runs 'mergePullRequest|enqueuePullRequest|mergeRequestAccept|mergeBranch'; then decide deny "$merges (rule 7)"; fi
+    if runs '(addPullRequestReview|submitPullRequestReview).*APPROVE|APPROVE.*(addPullRequestReview|submitPullRequestReview)|mergeRequestApprove'; then
+      decide deny "$approves"
+    fi
+    if runs 'createCommitOnBranch|updateRefs?[^A-Za-z]'; then
+      decide deny "change a branch with 'git push' to a work branch, not through GraphQL (rule 5)"
+    fi
+    if runs '^(gh|glab) api .*( --input([= ]|$)|query=@)' || runs $'query=\003'; then
+      decide deny "a GraphQL query read from a file cannot be checked: write the query in the command (rules 6 and 7)"
+    fi
   fi
 fi
 
@@ -357,11 +408,11 @@ if [ "$role" = "specialist" ]; then
     glab_api_write='(^|[[:space:];&|(])glab[[:space:]]+api[[:space:]].*(-X|--method)[=[:space:]]*(POST|PUT|PATCH|DELETE)'
     glab_api_fields='(^|[[:space:];&|(])glab[[:space:]]+api[[:space:]].*[[:space:]](-f|-F|--field|--raw-field|--input)([=[:space:]]|$)'
     git_write='(^|[[:space:];&|(])git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+(commit|push)([[:space:]]|$)'
-    if grep -Eq "$writes" <<<"$plain" || grep -Eq "$git_write" <<<"$cmd" \
-       || grep -Eq "$gh_write" <<<"$cmd" || grep -Eq "$gh_api_write" <<<"$cmd" \
-       || { grep -Eq "$gh_api_fields" <<<"$cmd" && ! grep -Eq "$gh_api_get" <<<"$cmd"; } \
-       || grep -Eq "$glab_write" <<<"$cmd" || grep -Eq "$glab_api_write" <<<"$cmd" \
-       || { grep -Eq "$glab_api_fields" <<<"$cmd" && ! grep -Eq "$gh_api_get" <<<"$cmd"; }; then
+    if grep -Eq "$writes" <<<"$plain" || runs "$command_writes|^git (rm|mv)" || grep -Eq "$git_write" <<<"$commands" \
+       || grep -Eq "$gh_write" <<<"$commands" || grep -Eq "$gh_api_write" <<<"$commands" \
+       || { grep -Eq "$gh_api_fields" <<<"$commands" && ! grep -Eq "$gh_api_get" <<<"$commands"; } \
+       || grep -Eq "$glab_write" <<<"$commands" || grep -Eq "$glab_api_write" <<<"$commands" \
+       || { grep -Eq "$glab_api_fields" <<<"$commands" && ! grep -Eq "$gh_api_get" <<<"$commands"; }; then
       decide deny "$reason"
     fi
   fi
@@ -388,43 +439,31 @@ if [ "$role" = "maintainer" ] || [ "$role" = "custodian" ]; then
   esac
   if [ "$tool" = "Bash" ]; then
     # Pushes to a QA branch: explicit in the command, or the current branch.
-    push_re='(^|[[:space:];&|(])git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+push([[:space:]][^;&|]*)?'
-    while IFS= read -r seg; do
-      [ -z "$seg" ] && continue
-      args=$(sed -E 's/.*[[:space:]]push//' <<<"$seg")
-      refs=()
-      read -ra words <<<"$args"
-      for w in ${words[@]+"${words[@]}"}; do case "$w" in -*) ;; *) refs+=("$w") ;; esac; done
-      targets=()
-      if [ "${#refs[@]}" -le 1 ]; then
-        targets+=("$(git -C "$project" rev-parse --abbrev-ref HEAD 2>/dev/null || true)")
-      else
-        for r in "${refs[@]:1}"; do r="${r#+}"; r="${r##*:}"; targets+=("${r#refs/heads/}"); done
-      fi
-      for t in ${targets[@]+"${targets[@]}"}; do
-        [ -z "$t" ] && continue
-        while IFS= read -r b; do
-          [ -z "$b" ] && continue
-          # shellcheck disable=SC2053 # profile branches may be glob patterns
-          if [[ "$t" == $b ]]; then
-            decide deny "the $role pushes to work branches, not to the QA branch '$t' (rules 4 and 19)"
-          fi
-        done < <(printf '%s\n' "$(prod_branch)"; profile_list '.repository.branches.auto_deploy'; profile_list '.repository.branches.qa')
-      done
-    done < <(grep -Eo "$push_re" <<<"$cmd" || true)
+    qa=$(printf '%s\n' "$prod"; profile_list '.repository.branches.auto_deploy'; profile_list '.repository.branches.qa')
+    while IFS= read -r t; do
+      [ -z "$t" ] && continue
+      while IFS= read -r b; do
+        [ -z "$b" ] && continue
+        # shellcheck disable=SC2053 # profile branches may be glob patterns
+        if [[ "$t" == $b ]]; then
+          decide deny "the $role pushes to work branches, not to the QA branch '$t' (rules 4 and 19)"
+        fi
+      done <<<"$qa"
+    done <<<"$pushed"
 
     # git rm / git mv only on HDF paths.
     while IFS= read -r seg; do
       [ -z "$seg" ] && continue
-      read -ra words <<<"$(sed -E 's/.*git[[:space:]]+(rm|mv)//' <<<"$seg")"
+      seg="${seg#git }"
+      read -ra words <<<"${seg#* }"
       for w in ${words[@]+"${words[@]}"}; do
         case "$w" in -*) continue ;; esac
         owned_path "$w" || decide deny "$reason"
       done
-    done < <(grep -Eo '(^|[[:space:];&|(])git[[:space:]]+(rm|mv)[[:space:]][^;&|)]*' <<<"$cmd" || true)
+    done < <(grep -E '^git (rm|mv) ' <<<"$commands" || true)
 
     # A commit takes only HDF paths: every change in the tree must be one.
-    if grep -Eq '(^|[[:space:];&|(])git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+commit([[:space:]]|$)' <<<"$cmd"; then
+    if runs '^git commit( |$)'; then
       prefix=$(git -C "$project" rev-parse --show-prefix 2>/dev/null || true)
       while IFS= read -r line; do
         [ -z "$line" ] && continue
@@ -442,11 +481,11 @@ if [ "$role" = "maintainer" ] || [ "$role" = "custodian" ]; then
     gh_api_write='(^|[[:space:];&|(])gh[[:space:]]+api[[:space:]].*(-X|--method)[=[:space:]]*(POST|PUT|PATCH|DELETE)'
     glab_write='(^|[[:space:];&|(])glab[[:space:]]+(ci[[:space:]]+(run|retry|trigger))([[:space:]]|$)'
     glab_api_write='(^|[[:space:];&|(])glab[[:space:]]+api[[:space:]].*(-X|--method)[=[:space:]]*(POST|PUT|PATCH|DELETE)'
-    if grep -Eq "$writes" <<<"$plain"; then
+    if grep -Eq "$writes" <<<"$plain" || runs "$command_writes"; then
       decide deny "$reason; edit HDF files with the Edit and Write tools, which the guard checks by path, and change branches with git switch"
     fi
-    if grep -Eq "$gh_write" <<<"$cmd" || grep -Eq "$gh_api_write" <<<"$cmd" \
-       || grep -Eq "$glab_write" <<<"$cmd" || grep -Eq "$glab_api_write" <<<"$cmd"; then
+    if grep -Eq "$gh_write" <<<"$commands" || grep -Eq "$gh_api_write" <<<"$commands" \
+       || grep -Eq "$glab_write" <<<"$commands" || grep -Eq "$glab_api_write" <<<"$commands"; then
       decide deny "$reason"
     fi
   fi
@@ -483,7 +522,8 @@ if [ "$role" = "generator" ]; then
       if protected_path "$file"; then decide deny "'$file' is protected; the Generator cannot change it (rule 2)"; fi ;;
     Bash)
       paths='(^|[[:space:]"'"'"'=/])(criteria|tests|hdf|\.github|\.gitlab|\.claude|\.devcontainer)/|CODEOWNERS|\.gitlab-ci\.yml'
-      if grep -Eq "$writes" <<<"$cmd" && grep -Eq "$paths" <<<"$cmd"; then
+      if { grep -Eq "$writes" <<<"$cmd" && grep -Eq "$paths" <<<"$cmd"; } \
+         || grep -E "$command_writes|^git (rm|mv)" <<<"$commands" | grep -Eq "$paths"; then
         decide deny "this command may change a protected path; the Generator cannot do that (rule 2)"
       fi ;;
   esac

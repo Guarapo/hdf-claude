@@ -19,7 +19,7 @@ HDF precedence: Core > organization decisions > non-core text > organization pro
 | Path | What |
 | --- | --- |
 | `agents/` | `planner`, `generator`, `evaluator`, `custodian` (invoked as `hdf:planner`, and so on) |
-| `hooks/hooks.json`, `scripts/guard.sh` | PreToolUse guard. Every session: no push to the production branch or to `auto_deploy` branches, no force push, no direct merge (on GitHub, `gh pr merge --auto` arms the protected mechanism), no approval, with `gh` or `glab`. Evaluator read-only. Generator cannot change protected paths. Custodian writes only the verification files and the project profile. Specialist session read-only for code and infrastructure |
+| `hooks/hooks.json`, `scripts/guard.sh`, `scripts/commands.awk` | PreToolUse guard. `commands.awk` splits a shell command into its commands, so that quoted text is not read as one. Every session: no push to the production branch or to `auto_deploy` branches, no force push, no direct merge (on GitHub, `gh pr merge --auto` arms the protected mechanism), no approval, with `gh` or `glab`. Evaluator read-only. Generator cannot change protected paths. Custodian writes only the verification files and the project profile. Specialist session read-only for code and infrastructure |
 | `skills/hdf-bootstrap` | Adds the repo-bound files from `templates/` without overwriting |
 | `skills/hdf-check` | `check-profile.sh` (strictness, core floors, values and list items, values left or missing) and `check-forge.sh`, which runs the forge's read-only audit: `check-github.sh` on GitHub (including stale approvals, checks that run again when the base moves, and self-review on production). A forge without an audit fails |
 | `profile/` | `strictness.yml` and an example organization profile |
@@ -50,7 +50,7 @@ Needs `bash`, `jq`, `yq` v4 and `gh`.
 The plugin does not create, isolate or destroy environments, and it does not keep credentials out of them: the tool that starts the agent does. `HDF_ENVIRONMENT_ID` only says that a launcher declared an environment.
 
 
-The guard hook and the agents' instructions lower the chance of mistakes. They are not a security boundary: a shell command can get around them. The controls HDF relies on are branch protection, the agent token's permissions and the isolated environment. `hdf-check` audits the first two; the organization profile defines the third.
+The guard hook and the agents' instructions lower the chance of mistakes. They are not a security boundary: a shell command can get around them, for example through an alias, a variable that holds the command or a script file. A GraphQL query or a review body read from a file is denied, because the guard cannot read it: write it in the command. The controls HDF relies on are branch protection, the agent token's permissions and the isolated environment. `hdf-check` audits the first two; the organization profile defines the third.
 
 The guard applies to subagents by their type, and to an agent running as the main session through `HDF_AGENT_ROLE` (for example set in its devcontainer).
 
