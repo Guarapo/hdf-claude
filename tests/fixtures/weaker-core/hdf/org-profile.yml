@@ -1,0 +1,4 @@
+meta: { level: org, name: example }
+repository: { branches: { auto_deploy: [release] } }
+isolation: { technology: { high: microvm } }
+own_infrastructure: { core_paths: [scripts/guard.sh, hooks/] }

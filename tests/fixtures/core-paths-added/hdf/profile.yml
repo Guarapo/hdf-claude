@@ -1,0 +1,2 @@
+meta: { level: project, name: demo }
+own_infrastructure: { core_paths: [hooks/, scripts/guard.sh] }

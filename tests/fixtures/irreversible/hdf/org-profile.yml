@@ -1,0 +1,2 @@
+meta: { level: org, name: example }
+release: { irreversible_actions: [user_communication, publication, data_migration] }

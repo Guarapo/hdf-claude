@@ -2,28 +2,29 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Guarapo/hdf-claude/telemetry/schema.json",
   "title": "HDF task event",
-  "description": "One execution event per task, HDF v0.10.4. Metadata only: no titles, content, prompts, transcripts, commands, paths, free-text block reasons, secrets or personal data. Enough to rebuild each execution and each state visit, including failed attempts and cancelled tasks.",
+  "description": "One execution event per task, HDF v0.12.2. Metadata only: no titles, content, prompts, transcripts, commands, paths, free-text block reasons, secrets or personal data. Enough to rebuild each execution and each state visit, including failed attempts and cancelled tasks.",
   "type": "object",
   "additionalProperties": false,
   "required": ["task_id", "project_id", "event_type", "timestamp", "source", "agent_function", "attempt_id", "rework"],
   "properties": {
     "task_id": { "type": "string" },
     "previous_task_id": { "description": "Set when a client verdict rejection created this task (rule 24).", "type": ["string", "null"] },
-    "internal_task": { "description": "true on the event that enters ready when the specialist marks the task internal: development with no client. It goes from delivery to closure with no verdict and does not count in client acceptance metrics.", "type": ["boolean", "null"] },
+    "internal_task": { "description": "true on the event that enters ready when the task has no client and works on the organization's own infrastructure (rule 44). It closes with the internal approval and the integration, plus the deployment when it reaches agent sessions that work for clients. It does not count in client acceptance metrics.", "type": ["boolean", "null"] },
     "project_id": { "type": "string" },
     "cycle": { "type": "integer", "minimum": 1 },
     "event_type": {
-      "description": "state_change records the exit of one state visit and the entry to the next; return marks a change back to an earlier state; wait_start and wait_end bound a human wait and need waiting_on_role; session_start, session_end and last_activity record the session (rule 26, DEC-108). approval, approval_invalidated, integration, deployment, rollback and correction record the release (rules 6 to 12).",
+      "description": "state_change records the exit of one state visit and the entry to the next; return marks a change back to an earlier state; wait_start and wait_end bound a human wait and need waiting_on_role; session_start, session_end and last_activity record the session (rule 26, DEC-108). approval, approval_invalidated, integration, deployment, rollback and correction record the release (rules 6 to 12). prediction records the effort predicted before the task runs (rule 46). environment_created and environment_destroyed come from the component that creates the environment (rule 43).",
       "enum": ["start", "state_change", "return", "attempt", "rejection", "block", "unblock", "wait_start", "wait_end",
                "session_start", "session_end", "last_activity", "internal_acceptance",
                "approval", "approval_invalidated", "integration", "deployment", "rollback", "correction",
-               "verdict", "cancellation", "end"]
+               "verdict", "cancellation", "end",
+               "prediction", "environment_created", "environment_destroyed"]
     },
     "from_state": { "type": ["string", "null"] },
     "to_state": { "type": ["string", "null"] },
     "timestamp": { "type": "string", "format": "date-time" },
     "source": { "enum": ["ci", "tracker", "agent", "manual", "mechanism"] },
-    "agent_function": { "enum": ["planner", "generator", "evaluator", "specialist"] },
+    "agent_function": { "description": "The custodian agent reports as generator: it is the Generator of its own task.", "enum": ["planner", "generator", "evaluator", "specialist"] },
     "model_version": { "type": "string" },
     "harness_version": { "type": "string" },
     "attempt_id": { "type": "string" },
@@ -88,8 +89,16 @@
       "type": ["string", "null"]
     },
     "triggered_by": {
-      "description": "What started a rollback. HDF v0.10.4 defines only the plan's signal (rule 11).",
-      "enum": ["signal", null]
+      "description": "What started a rollback or a correction: the plan's signal, or an order by the specialist or the registered substitute (rules 11 and 12).",
+      "enum": ["signal", "specialist_order", "substitute_order", null]
+    },
+    "environment_id": {
+      "description": "Identifier of the isolated environment of this execution (rule 43).",
+      "type": ["string", "null"]
+    },
+    "isolation_level": {
+      "description": "standard: container, R 1 to 3 and one client. high: microVM or equivalent isolated kernel (rule 41).",
+      "enum": ["standard", "high", null]
     },
     "target_version": {
       "description": "Previous version that the rollback applies, as named in the approved plan.",
@@ -99,5 +108,33 @@
       "description": "Reference to the evidence (CI run URL, PR id), not its content.",
       "type": ["string", "null"]
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "event_type": { "const": "prediction" } } },
+      "then": {
+        "required": ["human_minutes", "agent_hours", "ai_cost"],
+        "properties": {
+          "human_minutes": { "type": "number" },
+          "agent_hours": { "type": "number" },
+          "ai_cost": { "type": "number" }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "enum": ["environment_created", "environment_destroyed"] } } },
+      "then": {
+        "required": ["environment_id", "isolation_level"],
+        "properties": {
+          "source": { "const": "mechanism" },
+          "environment_id": { "type": "string" },
+          "isolation_level": { "enum": ["standard", "high"] }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "enum": ["rollback", "correction"] } } },
+      "then": { "required": ["triggered_by"], "properties": { "triggered_by": { "type": "string" } } }
+    }
+  ]
 }

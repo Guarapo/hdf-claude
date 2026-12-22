@@ -1,7 +1,8 @@
-# Project profile for HDF v0.10.4.
+# Project profile for HDF v0.12.2.
 # It inherits hdf/org-profile.yml. Set here only what this project needs, and only
 # stricter than the organization (see the hdf plugin's profile/strictness.yml).
-# REQUIRED = value to define. hdf-check refuses to pass while one is left.
+# REQUIRED = value to define. hdf-check refuses to pass while one is left
+# or missing.
 meta:
   level: project
   name: REQUIRED
@@ -28,13 +29,20 @@ environments:
     provisioning: REQUIRED
     cost: REQUIRED
 
-release:                        # HDF v0.10.4 §9
+release:                        # HDF v0.12.2 §9
   rollback:
     signal: REQUIRED            # measurable signal that makes the mechanism revert
     plan_tested_in_sprint0: REQUIRED  # date and evidence of the sprint 0 deploy and rollback test
-  irreversible_actions: REQUIRED  # list; it can only add to the organization's list
+  correction:
+    plan_tested_in_sprint0: REQUIRED  # date and evidence of the sprint 0 correction test, in the client's
+                                # QA environment with test data (rule 12)
+  # irreversible_actions can only add to the organization's list. Write the whole list.
   # Set the mechanism here when this client's own deploy process executes it:
   # approval: { mechanism: client-deploy-process }
+
+isolation:                      # rules 40 to 43
+  negative_tests_in_sprint0: REQUIRED  # date and evidence: network blocked, key not visible,
+                                # environment destroyed at the end
 
 verification:
   post_publish:

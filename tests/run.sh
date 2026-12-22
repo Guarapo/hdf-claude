@@ -13,22 +13,24 @@ HDF_CONFIG_DIR=$(mktemp -d)
 export HDF_CONFIG_DIR
 trap 'rm -rf "$HDF_CONFIG_DIR"' EXIT
 mkdir -p "$HDF_CONFIG_DIR/roles"
+# in_hours N prints the time N hours from now.
+in_hours() { jq -nr --argjson h "$1" 'now + $h * 3600 | floor | todate'; }
 # role_file NAME PROJECT EXPIRES [MODE]
 role_file() {
   local f="$HDF_CONFIG_DIR/roles/$1.json"
   jq -n --arg p "$2" --arg e "$3" \
-    '{role: "maintainer", project: $p, reason: "fix the CI workflow", by: "a person", expires_at: $e}' >"$f"
+    '{role: "maintainer", project: $p, reason: "fix the CI workflow", by: "a person", expires_at: $e, environment_id: "env-1"}' >"$f"
   chmod "${4:-600}" "$f"
 }
 
 # guard EXPECTED ROLE TOOL KEY VALUE: KEY is command or file_path.
 # GUARD_PROJECT sets the project directory (default /work, no profile).
-# GUARD_ENV_ROLE sets HDF_AGENT_ROLE (default empty).
+# GUARD_ENV_ROLE sets HDF_AGENT_ROLE and GUARD_ENV_ID HDF_ENVIRONMENT_ID (default empty).
 guard() {
   local expected="$1" role="$2" tool="$3" key="$4" value="$5" input got project="${GUARD_PROJECT:-/work}"
   input=$(jq -n --arg r "$role" --arg t "$tool" --arg k "$key" --arg v "$value" --arg c "$project" \
     '{agent_type: $r, tool_name: $t, tool_input: {($k): $v}, cwd: $c}')
-  got=$(CLAUDE_PROJECT_DIR="$project" HDF_AGENT_ROLE="${GUARD_ENV_ROLE:-}" "$GUARD" <<<"$input" | jq -r '.hookSpecificOutput.permissionDecision // "none"' 2>/dev/null)
+  got=$(CLAUDE_PROJECT_DIR="$project" HDF_AGENT_ROLE="${GUARD_ENV_ROLE:-}" HDF_ENVIRONMENT_ID="${GUARD_ENV_ID:-}" "$GUARD" <<<"$input" | jq -r '.hookSpecificOutput.permissionDecision // "none"' 2>/dev/null)
   got="${got:-none}"
   if [ "$got" = "$expected" ]; then echo "ok    guard $role $tool: $value -> $got"
   else echo "FAIL  guard $role $tool: $value -> $got (expected $expected)"; failures=$((failures + 1)); fi
@@ -153,8 +155,9 @@ guard none  ""              Bash command "hdf role show"
 
 # Maintainer (exception to rule 19): the role file, read on every call, only in
 # a main session with no role or the specialist role.
-role_file demo "$FIX/maintainer" 2099-01-01T00:00:00Z
+role_file demo "$FIX/maintainer" "$(in_hours 2)"
 role_file demo-expired "$FIX/maintainer-expired" 2000-01-01T00:00:00Z
+GUARD_ENV_ID=env-1
 GUARD_PROJECT="$FIX/maintainer"
 GUARD_ENV_ROLE=specialist
 guard none  ""              Edit file_path "$FIX/maintainer/criteria/seo.md"
@@ -193,26 +196,86 @@ GUARD_ENV_ROLE=specialist
 guard deny  ""              Edit file_path "$FIX/maintainer-expired/criteria/seo.md"
 guard deny  ""              Bash command "git commit -m x"
 unset GUARD_PROJECT
+# Only in the environment the role file names, for at most max_hours, and in a
+# repository the organization allows.
+GUARD_PROJECT="$FIX/maintainer"
+guard none  ""              Edit file_path "$FIX/maintainer/criteria/seo.md"
+GUARD_ENV_ID=env-2
+guard deny  ""              Edit file_path "$FIX/maintainer/criteria/seo.md"
+GUARD_ENV_ID=""
+guard deny  ""              Edit file_path "$FIX/maintainer/criteria/seo.md"
+GUARD_ENV_ID=env-1
+role_file demo "$FIX/maintainer" "$(in_hours 5)"
+guard deny  ""              Edit file_path "$FIX/maintainer/criteria/seo.md"
+for change in '.isolation.maintainer.allowed = false' '.isolation.maintainer.repositories = ["group/other"]' \
+              'del(.isolation.maintainer.repositories)' 'del(.isolation.maintainer.max_hours)' 'del(.isolation)'; do
+  other=$(mktemp -d)
+  cp -R "$FIX/maintainer/hdf" "$other/"
+  yq -i "$change" "$other/hdf/org-profile.yml"
+  role_file demo "$other" "$(in_hours 2)"
+  GUARD_PROJECT="$other"
+  echo "      org profile: $change"
+  guard deny  ""            Edit file_path "$other/criteria/seo.md"
+  rm -rf "$other"
+done
+# The project profile can narrow the role.
+for change in '.isolation.maintainer.max_hours = 1' '.isolation.maintainer.repositories = []' '.isolation.maintainer.allowed = false'; do
+  other=$(mktemp -d)
+  cp -R "$FIX/maintainer/hdf" "$other/"
+  yq -i "$change" "$other/hdf/profile.yml"
+  role_file demo "$other" "$(in_hours 2)"
+  GUARD_PROJECT="$other"
+  echo "      project profile: $change"
+  guard deny  ""            Edit file_path "$other/criteria/seo.md"
+  rm -rf "$other"
+done
+unset GUARD_PROJECT
 # A role file that others can read, or for another checkout, does not count.
 GUARD_PROJECT="$FIX/maintainer"
-role_file demo "$FIX/maintainer" 2099-01-01T00:00:00Z 644
+role_file demo "$FIX/maintainer" "$(in_hours 2)" 644
 guard deny  ""              Edit file_path "$FIX/maintainer/criteria/seo.md"
-role_file demo "/elsewhere/maintainer" 2099-01-01T00:00:00Z
+role_file demo "/elsewhere/maintainer" "$(in_hours 2)"
 guard deny  ""              Edit file_path "$FIX/maintainer/criteria/seo.md"
 unset GUARD_PROJECT
 # A commit takes only HDF paths: the guard reads the tree's changes.
 repo=$(mktemp -d)
 cp -R "$FIX/maintainer/hdf" "$repo/"
 git -C "$repo" init -q && git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@t commit -qm init
-role_file demo "$repo" 2099-01-01T00:00:00Z
+role_file demo "$repo" "$(in_hours 2)"
 GUARD_PROJECT="$repo"
 mkdir -p "$repo/criteria" && echo x >"$repo/criteria/seo.md"
 guard none  ""              Bash command "git add -A && git commit -m 'criteria'"
 mkdir -p "$repo/src" && echo x >"$repo/src/app.go"
 guard deny  ""              Bash command "git add -A && git commit -m 'criteria'"
 guard deny  ""              Bash command "echo x > \$TMPDIR/$(basename "$repo")/src/app.go"
-unset GUARD_ENV_ROLE GUARD_PROJECT
+unset GUARD_ENV_ROLE GUARD_PROJECT GUARD_ENV_ID
 rm -rf "$repo"
+
+# Custodian: only the verification files and the project profile, only in an
+# isolated environment (rules 2 and 40).
+guard deny  "hdf:custodian" Edit file_path "/work/criteria/seo.md"
+guard deny  "hdf:custodian" Bash command "git rm criteria/old.md"
+GUARD_ENV_ID=env-1
+guard none  "hdf:custodian" Edit file_path "/work/criteria/seo.md"
+guard none  "hdf:custodian" Write file_path "tests/run.sh"
+guard none  "hdf:custodian" Edit file_path "/work/hdf/profile.yml"
+guard none  "hdf:custodian" Bash command "git rm criteria/old.md"
+guard none  "hdf:custodian" Bash command "git push -u origin feature/criteria"
+guard none  "hdf:custodian" Bash command "gh pr create --fill"
+guard deny  "hdf:custodian" Edit file_path "/work/hdf/org-profile.yml"
+guard deny  "hdf:custodian" Edit file_path "/work/src/app.go"
+guard deny  "hdf:custodian" Edit file_path "/work/criteria/../src/app.go"
+guard deny  "hdf:custodian" Edit file_path "/work/.github/workflows/ci.yml"
+guard deny  "hdf:custodian" Edit file_path "/work/CODEOWNERS"
+guard deny  "hdf:custodian" Edit file_path "/work/CLAUDE.md"
+guard deny  "hdf:custodian" Bash command "echo x > criteria/seo.md"
+guard deny  "hdf:custodian" Bash command "git rm src/app.go"
+guard deny  "hdf:custodian" Bash command "gh workflow run deploy.yml"
+guard deny  "hdf:custodian" Bash command "gh pr merge 5"
+guard deny  "hdf:custodian" Bash command "gh pr review 5 --approve"
+guard deny  "hdf:custodian" Bash command "git push origin main"
+guard deny  "hdf:generator" Edit file_path "/work/criteria/seo.md"
+unset GUARD_ENV_ID
 
 # Evaluator.
 guard deny  "hdf:evaluator" Edit file_path "/work/src/app.go"
@@ -248,10 +311,29 @@ guard deny  "hdf:generator" Bash command "echo x > .gitlab-ci.yml"
 guard none  "hdf:generator" Bash command "go test ./..."
 guard none  "hdf:generator" Bash command "cat tests/run.sh"
 
+# complete CASE prints a project directory: a complete profile built from the
+# templates (every REQUIRED value set), with the values of the case on top.
+WORK=$(mktemp -d)
+trap 'rm -rf "$HDF_CONFIG_DIR" "$WORK"' EXIT
+fill='(.. | select(. == "REQUIRED")) = "set"'
+yq -o=json "$fill" "$ROOT/profile/example-org.yml" >"$WORK/org.json"
+yq -o=json "$fill" "$ROOT/templates/hdf/profile.yml" >"$WORK/project.json"
+complete() {
+  local dir="$WORK/$1/hdf"
+  mkdir -p "$dir"
+  # JSON is valid YAML.
+  yq -o=json . "$FIX/$1/hdf/org-profile.yml" | jq -s '.[0] * .[1]' "$WORK/org.json" - >"$dir/org-profile.yml"
+  yq -o=json . "$FIX/$1/hdf/profile.yml" | jq -s '.[0] * .[1]' "$WORK/project.json" - >"$dir/profile.yml"
+  echo "$WORK/$1"
+}
+
 # profile CASE EXPECTED_EXIT [GREP]: GREP must appear in the output.
+# PROFILE_RAW=1 checks the case as it is, without the complete profile under it.
 profile() {
   local case="$1" expected="$2" pattern="${3:-}" out code
-  out=$("$CHECK" "$FIX/$case" 2>&1); code=$?
+  local dir="$FIX/$case"
+  [ -n "${PROFILE_RAW:-}" ] || dir=$(complete "$case")
+  out=$("$CHECK" "$dir" 2>&1); code=$?
   if [ "$code" != "$expected" ]; then
     echo "FAIL  profile $case: exit $code (expected $expected)"; indent <<<"$out"; failures=$((failures + 1)); return
   fi
@@ -276,12 +358,27 @@ profile floor     1 "min_valid_observations_per_resource = 20 is below the HDF c
 profile core-value 1 "differs from the HDF core value"
 profile legacy    0 "WARN  drive.calibration_min_tasks is no longer read"
 profile templates 1 "release.approval.control is REQUIRED"
-profile templates 1 "release.irreversible_actions is REQUIRED"
+profile templates 1 "isolation.technology.high is REQUIRED"
 profile templates 1 "drive.calibration.max_extension is REQUIRED"
 profile unset     1 "meta.name is REQUIRED"
 profile glob-ok   0
 profile glob-bad  1 "isolation.network_allowlist"
 profile forge-gitlab 0
+profile irreversible 1 'release.irreversible_actions lacks the HDF core items \["data_deletion"\]'
+profile maintainer-looser 1 "isolation.maintainer.repositories: project"
+profile weaker-core 1 "own_infrastructure.core_paths: project"
+profile weaker-core 1 "isolation.technology.high: project"
+profile weaker-core 1 "governance.authority_approver is missing"
+profile weaker-core 1 "repository.branches.auto_deploy: project"
+profile weaker-core 1 'min_cycles = "2" is below the HDF core floor 4'
+# A profile without the values added since v0.10.4 fails and names each one (rule 39).
+PROFILE_RAW=1
+profile ok        1 "isolation.technology.high is missing"
+profile ok        1 "release.rollback.review_deadline is missing"
+profile ok        1 "budget.amount is missing"
+unset PROFILE_RAW
+profile scalar-map   1 "isolation.technology.high is missing"
+profile core-paths-added 0
 profile moved        1 "FAIL  github is not read any more: move it to repository"
 
 # github CASE EXPECTED_EXIT [GREP...]: check-github.sh against a stubbed `gh`.
@@ -301,10 +398,13 @@ github() {
 }
 
 github github-protected   0 "OK    blocks force push" "OK    blocks branch deletion" "OK    the agent token is not admin" \
-  "OK    production requires reviewers" "OK    a new push invalidates the approval" "OK    production prevents self-review"
+  "OK    production requires reviewers" "OK    a new push invalidates the approval" "OK    production prevents self-review" "OK    the required checks run again when the base moves (up-to-date branch)"
 github github-open        1 "OK    requires a pull request" "FAIL  does not require CODEOWNERS review" \
   "FAIL  a new push keeps the old approval" "FAIL  production allows self-review" \
   "FAIL  production accepts deployments from any branch" "no CODEOWNERS file" "missing environment qa"
+github github-ruleset-strict 0 "run again when the base moves (up-to-date branch)"
+github github-merge-queue    0 "run again when the base moves (merge queue)"
+github github-stale-base     1 "FAIL  the required checks do not run again when the base moves" "== Result: 1 failures"
 github github-unprotected 1 "main has no classic protection and no rulesets" "no CODEOWNERS file" "missing environment qa"
 
 # forge CASE EXPECTED_EXIT [GREP...]: check-forge.sh picks the forge's audit.

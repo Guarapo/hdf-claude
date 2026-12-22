@@ -9,12 +9,20 @@
 # Maintainer: in a main session with no role or the specialist role, the role
 # file switches on the maintainer exception to rule 19 until expires_at; it is
 # read on every call. The file is ${HDF_CONFIG_DIR:-~/.config/hdf}/roles/<meta.name>.json
-# ({role, project, reason, by, expires_at}): outside the project and outside
-# every folder the agent container mounts. It counts only when it is a regular
-# file of the current user with mode 600 and its project is this checkout. An
-# expired or invalid file leaves the role as it was. Only a person writes it,
-# with `hdf role use` in their own terminal: no session may write it or run
+# ({role, project, reason, by, expires_at, environment_id}), outside the project.
+# It counts only when all of these hold:
+#   - it is a regular file of the current user with mode 600, for this checkout;
+#   - the session runs in the isolated environment it names: the tool that
+#     creates the environment sets HDF_ENVIRONMENT_ID;
+#   - the organization allows the role (isolation.maintainer.allowed), lists this
+#     repository in isolation.maintainer.repositories, and the time left is not
+#     longer than isolation.maintainer.max_hours.
+# In any other case the role stays as it was. Only a person writes the file, with
+# `hdf role use` in their own terminal: no session may write it or run
 # `hdf role use` here.
+#
+# Custodian: the agent that writes criteria/, tests/ and hdf/profile.yml, only in
+# an isolated environment (HDF_ENVIRONMENT_ID), for a person's approval.
 #
 # Rule numbers refer to core/RULES.md.
 #
@@ -36,15 +44,44 @@ role="${agent##*:}"
 
 roles_dir="${HDF_CONFIG_DIR:-$HOME/.config/hdf}/roles"
 role_file=""
+environment_id="${HDF_ENVIRONMENT_ID:-}"
+
+# maintainer_hours prints the longest time the maintainer role may stay on in
+# this repository, or fails when the organization does not allow the role here.
+# The project profile can only narrow it: allowed false, a list of repositories
+# without this one, or a lower max_hours.
+maintainer_hours() {
+  local org="$project/hdf/org-profile.yml" proj="$project/hdf/profile.yml" repo hours own
+  [ -f "$org" ] || return 1
+  [ "$(yq -r '.isolation.maintainer.allowed' "$org" 2>/dev/null)" = "true" ] || return 1
+  [ "$(yq -r '.isolation.maintainer.allowed' "$proj" 2>/dev/null)" != "false" ] || return 1
+  repo=$(yq -r '.repository.repo // ""' "$proj" 2>/dev/null)
+  [ -n "$repo" ] && [ "$repo" != "REQUIRED" ] || return 1
+  R="$repo" yq -e '.isolation.maintainer.repositories // [] | any_c(. == strenv(R))' "$org" >/dev/null 2>&1 || return 1
+  hours=$(yq -r '.isolation.maintainer.max_hours // ""' "$org" 2>/dev/null)
+  [[ "$hours" =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
+  if yq -e '.isolation.maintainer | has("repositories")' "$proj" >/dev/null 2>&1; then
+    R="$repo" yq -e '.isolation.maintainer.repositories // [] | any_c(. == strenv(R))' "$proj" >/dev/null 2>&1 || return 1
+  fi
+  if yq -e '.isolation.maintainer | has("max_hours")' "$proj" >/dev/null 2>&1; then
+    own=$(yq -r '.isolation.maintainer.max_hours' "$proj" 2>/dev/null)
+    [[ "$own" =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
+    hours=$(jq -n --argjson a "$hours" --argjson b "$own" '[$a, $b] | min')
+  fi
+  echo "$hours"
+}
+
 if command -v yq >/dev/null && [ -f "$project/hdf/profile.yml" ]; then
   name=$(yq -r '.meta.name // ""' "$project/hdf/profile.yml" 2>/dev/null || true)
   if [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]]; then role_file="$roles_dir/$name.json"; fi
 fi
 if [ -z "$agent" ] && { [ -z "$role" ] || [ "$role" = "specialist" ]; } \
-   && [ -n "$role_file" ] && [ -f "$role_file" ] && [ ! -L "$role_file" ] && [ -O "$role_file" ] \
+   && [ -n "$environment_id" ] && [ -n "$role_file" ] && [ -f "$role_file" ] && [ ! -L "$role_file" ] && [ -O "$role_file" ] \
    && [ -n "$(find "$role_file" -prune -perm 600 2>/dev/null)" ] \
-   && jq -e --arg p "$project" '.role == "maintainer" and .project == $p and ((.reason // "") | length > 0)
-             and ((.expires_at // "") | fromdateiso8601) > now' "$role_file" >/dev/null 2>&1; then
+   && hours=$(maintainer_hours) \
+   && jq -e --arg p "$project" --arg e "$environment_id" --argjson h "$hours" \
+        '.role == "maintainer" and .project == $p and .environment_id == $e and ((.reason // "") | length > 0)
+         and (((.expires_at // "") | fromdateiso8601) - now | . > 0 and . <= $h * 3600)' "$role_file" >/dev/null 2>&1; then
   role="maintainer"
 fi
 
@@ -107,6 +144,14 @@ maintainer_path() {
     */*) return 1 ;;
     *.md) return 0 ;;
   esac
+  return 1
+}
+
+# custodian_path PATH: verification files and the project profile.
+custodian_path() {
+  local p
+  p=$(rel_path "$1") || return 1
+  case "$p" in criteria/* | tests/* | hdf/profile.yml) return 0 ;; esac
   return 1
 }
 
@@ -322,17 +367,23 @@ if [ "$role" = "specialist" ]; then
   fi
 fi
 
-# --- Maintainer: HDF infrastructure only (exception to rule 19, rule 38) ----------
-# A person switched it on with `hdf role use maintainer`, with a reason and an
-# expiry. It writes HDF paths and root *.md files, commits, pushes and opens
-# pull requests on work branches; never application code. The rules for every
-# session still apply: no merge without --auto, no --admin, no approval, no
-# force push.
-if [ "$role" = "maintainer" ]; then
-  reason="the maintainer exception covers HDF infrastructure only (criteria/, tests/, hdf/, .github/, .gitlab/, .devcontainer/, CODEOWNERS, root *.md), never application code (rule 19)"
+# --- Maintainer and custodian: a closed list of paths (rules 2, 19 and 38) --------
+# Maintainer: a person switched it on with `hdf role use maintainer`. It writes
+# HDF paths and root *.md files. Custodian: an agent that writes the protected
+# verification files and the project profile. Both commit, push and open pull
+# requests on work branches, never application code. The rules for every session
+# still apply: no merge without --auto, no --admin, no approval, no force push.
+if [ "$role" = "maintainer" ] || [ "$role" = "custodian" ]; then
+  if [ "$role" = "maintainer" ]; then
+    owned_path() { maintainer_path "$1"; }
+    reason="the maintainer exception covers HDF infrastructure only (criteria/, tests/, hdf/, .github/, .gitlab/, .devcontainer/, CODEOWNERS, root *.md), never application code (rule 19)"
+  else
+    owned_path() { [ -n "$environment_id" ] && custodian_path "$1"; }
+    reason="the custodian writes only criteria/, tests/ and hdf/profile.yml, and only in an isolated environment (HDF_ENVIRONMENT_ID) (rule 2)"
+  fi
   case "$tool" in
     Edit | Write | NotebookEdit)
-      if maintainer_path "$file" || scratch_path "$file"; then exit 0; fi
+      if owned_path "$file" || scratch_path "$file"; then exit 0; fi
       decide deny "$reason" ;;
   esac
   if [ "$tool" = "Bash" ]; then
@@ -356,7 +407,7 @@ if [ "$role" = "maintainer" ]; then
           [ -z "$b" ] && continue
           # shellcheck disable=SC2053 # profile branches may be glob patterns
           if [[ "$t" == $b ]]; then
-            decide deny "the maintainer pushes to work branches, not to the QA branch '$t' (rules 4 and 19)"
+            decide deny "the $role pushes to work branches, not to the QA branch '$t' (rules 4 and 19)"
           fi
         done < <(printf '%s\n' "$(prod_branch)"; profile_list '.repository.branches.auto_deploy'; profile_list '.repository.branches.qa')
       done
@@ -368,7 +419,7 @@ if [ "$role" = "maintainer" ]; then
       read -ra words <<<"$(sed -E 's/.*git[[:space:]]+(rm|mv)//' <<<"$seg")"
       for w in ${words[@]+"${words[@]}"}; do
         case "$w" in -*) continue ;; esac
-        maintainer_path "$w" || decide deny "$reason"
+        owned_path "$w" || decide deny "$reason"
       done
     done < <(grep -Eo '(^|[[:space:];&|(])git[[:space:]]+(rm|mv)[[:space:]][^;&|)]*' <<<"$cmd" || true)
 
@@ -380,8 +431,8 @@ if [ "$role" = "maintainer" ]; then
         # Paths are relative to the repository root; the project may be a subfolder.
         f="${line:3}"; f="${f##* -> }"; f="${f#\"}"; f="${f%\"}"
         case "$f" in "$prefix"*) f="${f#"$prefix"}" ;; *) f="/$f" ;; esac
-        if ! maintainer_path "$f"; then
-          decide deny "the tree has a change outside HDF infrastructure ($f): the maintainer commits only HDF paths and root *.md (rule 19)"
+        if ! owned_path "$f"; then
+          decide deny "the tree has a change the $role cannot commit ($f): $reason"
         fi
       done < <(git -C "$project" status --porcelain --untracked-files=all 2>/dev/null || true)
     fi
