@@ -1,2 +1,3 @@
 meta: { level: org, name: example }
 repository: { branches: { work: "feature/*", qa: development, prod: main, auto_deploy: [release] } }
+isolation: { maintainer: { allowed: true, repositories: [group/demo], max_hours: 4 } }

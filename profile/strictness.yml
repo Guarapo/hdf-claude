@@ -1,5 +1,5 @@
 # How a lower profile (project) may differ from the level above it (organization).
-# HDF v0.10.4 §2: a profile can only be stricter; the core admits no exception.
+# HDF v0.12.2 §2: a profile can only be stricter; the core admits no exception.
 #
 # Rules:
 #   min       project value >= org value (higher is stricter)
@@ -9,8 +9,11 @@
 #   subset    project list contains only items of the org list
 #   subset_glob  each project item equals or matches an org pattern (`*` = any
 #             characters), e.g. org "*.qa.example.com" allows "site.qa.example.com"
-#   superset  project list contains every item of the org list
+#   superset  project list contains every item of the org list; a value that is not a
+#             list must equal the org value
 #   fixed     project value must equal the org value, unless an exception is recorded
+# `core: true` marks a value that HDF Core requires: no exception is accepted.
+# A value the organization leaves REQUIRED is not compared: each project sets it.
 #
 # An exception is valid only for a non-Core rule, approved by the profile authority
 # and recorded in the project profile under `exceptions`.
@@ -24,8 +27,9 @@ rules:
   - { path: isolation.network_allowlist, rule: subset_glob }
   - { path: isolation.maintainer.allowed, rule: order, order: [true, false] }
   - { path: isolation.maintainer.max_hours, rule: max }
+  - { path: isolation.maintainer.repositories, rule: subset }
   - { path: evaluator.extra_allowed_commands, rule: subset }
-  - { path: repository.branches.auto_deploy, rule: superset }
+  - { path: repository.branches.auto_deploy, rule: superset, core: true }
   - { path: release.irreversible_actions, rule: superset }
   # A wider distance asks for a second rating more often, so higher is stricter.
   - { path: drive.second_rating_distance, rule: min }
@@ -40,21 +44,32 @@ rules:
   - { path: repository.branches.prod, rule: fixed }
   - { path: workflow.states, rule: fixed }
   - { path: memory.review, rule: fixed }
+  - { path: isolation.technology.standard, rule: fixed }
+  - { path: isolation.technology.high, rule: fixed, core: true }
+  - { path: isolation.untrusted_code, rule: fixed }
+  - { path: isolation.transition.credentials_outside_by, rule: fixed }
+  - { path: isolation.transition.technology_named_by, rule: fixed }
+  - { path: own_infrastructure.core_paths, rule: superset, core: true }
 
-# Floors set by HDF Core (v0.10.4 §8, DEC-107). No profile can go below them,
+# Floors set by HDF Core (v0.12.2 §8, DEC-107). No profile can go below them,
 # with or without exceptions.
 core_floors:
   - { path: drive.calibration.min_cycles, min: 4 }
   - { path: drive.calibration.min_valid_observations_per_resource, min: 30 }
 
-# Values fixed by HDF Core. When set, the effective profile must hold this value.
+# Values fixed by HDF Core. The effective profile must hold this value.
 core_values:
-  - { path: drive.calibration.uncalibrated, value: keep_provisional }  # v0.10.4 §8, DEC-127
+  - { path: drive.calibration.uncalibrated, value: keep_provisional }  # v0.12.2 §8, DEC-127
+
+# Items a list must hold by HDF Core (v0.12.2 §9, DEC-135). A profile can add to them.
+core_items:
+  - { path: release.irreversible_actions, items: [user_communication, publication, data_migration, data_deletion] }
 
 # Keys that moved and are not read any more. check-profile fails when it finds
 # one: the guard would not see its values (e.g. production branches).
 moved:
   - { path: github, use: repository }
+  - { path: isolation.environment, use: isolation.technology.standard and isolation.technology.high }
 
 # Keys from profiles written for HDF v0.8.2. check-profile warns when it finds them.
 renamed:

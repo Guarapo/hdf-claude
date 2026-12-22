@@ -1,0 +1,9 @@
+meta: { level: project, name: demo }
+governance: { authority_approver: "" }
+repository: { branches: { auto_deploy: [] } }
+isolation: { technology: { high: container } }
+own_infrastructure: { core_paths: [] }
+drive: { calibration: { min_cycles: "2" } }
+exceptions:
+  - { path: repository.branches.auto_deploy, value: [], reason: "not used", approved_by: "profile authority", approved_on: "2026-12-04" }
+  - { path: isolation.technology.high, value: container, reason: "no microVM", approved_by: "profile authority", approved_on: "2026-12-04" }

@@ -4,8 +4,10 @@
 # Merges hdf/org-profile.yml (organization) and hdf/profile.yml (project) and checks:
 #   1. the project is only stricter than the organization (profile/strictness.yml),
 #      except where a valid exception is recorded;
-#   2. HDF core floors and core values hold;
-#   3. no REQUIRED value is left in the effective profile.
+#   2. HDF core floors, core values and core list items hold;
+#   3. no REQUIRED value is left in the effective profile, and no value that the
+#      templates mark REQUIRED is missing (profile/example-org.yml and
+#      templates/hdf/profile.yml are the list of required values).
 # It also warns about keys renamed since HDF v0.8.2, and fails on keys that
 # moved (e.g. github, now repository), which are not read.
 # Prints the findings. Exit code: 0 when all checks pass, 1 otherwise.
@@ -27,8 +29,11 @@ if [ -f "$ORG_FILE" ]; then org=$(yq -o=json '.' "$ORG_FILE"); else echo "WARN  
 proj=$(yq -o=json '.' "$PROJ_FILE")
 rules=$(yq -o=json '.' "$PLUGIN_ROOT/profile/strictness.yml")
 
-out=$(jq -nr --argjson org "$org" --argjson proj "$proj" --argjson rules "$rules" '
-  def at($o; $path): $o | getpath($path | split("."));
+required=$(for f in "$PLUGIN_ROOT/profile/example-org.yml" "$PLUGIN_ROOT/templates/hdf/profile.yml"; do yq -o=json '.' "$f"; done \
+  | jq -s '[.[] | paths(. == "REQUIRED")] | unique')
+
+out=$(jq -nr --argjson required "$required" --argjson org "$org" --argjson proj "$proj" --argjson rules "$rules" '
+  def at($o; $path): try ($o | getpath($path | split("."))) catch null;
   [ ($rules.moved // [])[] as $m
     | select(at($org; $m.path) != null or at($proj; $m.path) != null)
     | "FAIL  \($m.path) is not read any more: move it to \($m.use)"
@@ -52,10 +57,10 @@ out=$(jq -nr --argjson org "$org" --argjson proj "$proj" --argjson rules "$rules
        elif $r.rule == "order" then (($r.order|index($v)) // -1) >= (($r.order|index($o)) // 99)
        elif $r.rule == "subset" then (($v - $o) | length) == 0
        elif $r.rule == "subset_glob" then all($v[]; matches_any($o))
-       elif $r.rule == "superset" then (($o - $v) | length) == 0
+       elif $r.rule == "superset" then (if ($o|type) == "array" and ($v|type) == "array" then (($o - $v) | length) == 0 else $v == $o end)
        elif $r.rule == "fixed" then $v == $o
        else false end) as $ok
-    | select(($ok | not) and (excepted($r.path) | not))
+    | select(($ok | not) and (($r.core // false) or (excepted($r.path) | not)))
     | "FAIL  \($r.path): project \($v|tojson) is less strict than org \($o|tojson) (rule \($r.rule))"
   ] as $strict
 
@@ -63,16 +68,26 @@ out=$(jq -nr --argjson org "$org" --argjson proj "$proj" --argjson rules "$rules
   | ($org * $proj) as $eff
   | [ $rules.core_floors[] as $f
       | at($eff; $f.path) as $v
-      | select($v != null and ($v|num) and $v < $f.min)
-      | "FAIL  \($f.path) = \($v) is below the HDF core floor \($f.min)"
+      | select(($v|num|not) or $v < $f.min)
+      | "FAIL  \($f.path) = \($v|tojson) is below the HDF core floor \($f.min)"
     ] as $floors
   | [ ($rules.core_values // [])[] as $c
       | at($eff; $c.path) as $v
-      | select($v != null and $v != "REQUIRED" and $v != $c.value)
+      | select($v != $c.value)
       | "FAIL  \($c.path) = \($v|tojson) differs from the HDF core value \($c.value|tojson)"
     ] as $core_values
 
+  | [ ($rules.core_items // [])[] as $c
+      | at($eff; $c.path) as $v
+      | (if ($v|type) == "array" then $c.items - $v else $c.items end) as $lack
+      | select(($lack | length) > 0)
+      | "FAIL  \($c.path) lacks the HDF core items \($lack|tojson)"
+    ] as $core_items
+
   # 3. Values still to define.
+  | [ $required[] as $p
+      | select((try ($eff | getpath($p)) catch null) | . == null or . == "")
+      | "FAIL  \($p | join(".")) is missing: add it to the profile" ] as $missing
   | [ $eff | paths(. == "REQUIRED") | map(tostring) | join(".")
       | "FAIL  \(.) is REQUIRED and not set" ] as $unset
 
@@ -88,7 +103,7 @@ out=$(jq -nr --argjson org "$org" --argjson proj "$proj" --argjson rules "$rules
       | "WARN  \($n.path) is no longer read; use \($n.use)"
     ] as $renamed
 
-  | ($strict + $floors + $core_values + $unset + $bad_exc + $renamed + $moved) as $all
+  | ($strict + $floors + $core_values + $core_items + $missing + $unset + $bad_exc + $renamed + $moved) as $all
   | ($all[]),
     "== Result: \([$all[] | select(startswith("FAIL"))] | length) failures, \([$all[] | select(startswith("WARN"))] | length) warnings"
 ')

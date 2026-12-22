@@ -119,6 +119,17 @@ for b in $BRANCHES; do
     else
       fail "a new push keeps the old approval: enable dismiss stale reviews or require approval of the most recent push (rule 9)"
     fi
+    # The required checks run again on the combined result (rule 10, DEC-133).
+    rerun=$(jq -rn --argjson r "$rules" --arg c "$classic" '
+      if any($r[]; .type == "merge_queue") then "merge queue"
+      elif ($c != "" and (($c|fromjson).required_status_checks.strict // false))
+        or any($r[]; .type == "required_status_checks" and (.parameters.strict_required_status_checks_policy // false))
+      then "up-to-date branch" else "" end')
+    if [ -n "$rerun" ]; then
+      ok "the required checks run again when the base moves ($rerun) (rule 10)"
+    else
+      fail "the required checks do not run again when the base moves: require branches to be up to date or use a merge queue (rule 10)"
+    fi
   fi
 done
 

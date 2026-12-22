@@ -1,2 +1,2 @@
 meta: { level: project, name: demo }
-repository: { branches: { qa: ["qa/*"] } }
+repository: { repo: group/demo, branches: { qa: ["qa/*"] } }
